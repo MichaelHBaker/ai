@@ -7,23 +7,22 @@ Last updated: 2026-12-01.
 
 When a gpiozero script exits, the PWM pins go back to input with NO pull (`ip pn`), so the
 MDD10A PWM inputs float while motor power is on. gpiozero resets them at Python exit even if
-the script itself calls `pinctrl`, so the pull-down must run AFTER Python exits. Always run
-tests as:
+the script itself calls `pinctrl`, so the pull-down must run AFTER Python exits.
 
-    python3 tests/<test>.py; for p in 12 13 18 19; do pinctrl set $p ip pd; done
+DONE (Dec 1): `tests/run.sh` wrapper. Always run tests as:
+
+    bash tests/run.sh tests/<test>.py
+
+Verified on the Pi: `pwm_hold_all.py` stopped with Ctrl-C → all four pins `ip pd | lo`.
+Covers normal exit, crash, Ctrl-C, SSH drop. Does NOT cover SIGKILL, Pi power loss, or the
+breakout off the Pi. (The old `python3 ...; for p in ...` one-liner is retired: Ctrl-C
+skips its pull-down.)
 
 Before cutting power: `sudo poweroff` and wait for the green LED to stop.
 
-Caveat: Ctrl-C probably skips the `; for p ...` part (interactive bash drops the rest of
-the line when Python dies from SIGINT), and an SSH drop kills it too.
-
-Fixes, in order:
-1. `tests/run.sh` wrapper (added Dec 1, NOT YET VERIFIED ON THE PI): a separate bash
-   process whose EXIT trap pulls the pins down on normal exit, crash, Ctrl-C, SSH drop.
-   Usage: `bash tests/run.sh tests/<test>.py`. Verify with `pwm_hold_all.py` + Ctrl-C,
-   then make it the standard way to run tests (and update CLAUDE.md's safety rule).
-2. Add `gpio=12,13,18,19=ip,pd` to `/boot/firmware/config.txt` (covers boot only).
-3. Real fix: 10 kΩ pull-down from each PWM input to signal GND at the MDD10A end (PWM1/PWM2
+Remaining fixes:
+1. Add `gpio=12,13,18,19=ip,pd` to `/boot/firmware/config.txt` (covers boot only).
+2. Real fix: 10 kΩ pull-down from each PWM input to signal GND at the MDD10A end (PWM1/PWM2
    and GND clamps, both drivers). Covers every case incl. breakout off. Wiring change —
    update the spreadsheet and SCAD pin table notes.
 
@@ -48,9 +47,9 @@ Done (as of Dec 1 2026):
 
 Remaining, in order:
 1. Reconnect encoders (VCC riser → pin 17, GND riser → pin 9, A/B per the pin table) and run
-   `tests/power_test.py` (expects 3200 counts per wheel).
+   `bash tests/run.sh tests/power_test.py` (expects 3200 counts per wheel).
 2. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
-   `tests/sonar_test.py`.
+   `bash tests/run.sh tests/sonar_test.py`.
 3. On the new SD card, re-check `lspci` (Hailo-10H) and the fan (pwm-fan), then install the
    Hailo software (not started).
 

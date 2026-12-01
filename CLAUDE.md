@@ -59,8 +59,10 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
   ports. Rotated 180° it puts buck 5V onto pin 39 (GND) and pin 37 (GPIO 26) — a dead
   short. Suspected cause of a dead Pi 5 in Oct 2026.
 - gpiozero leaves the PWM pins floating (`ip pn`) when Python exits, even if the script
-  calls `pinctrl` itself. Run every test as
-  `python3 tests/<test>.py; for p in 12 13 18 19; do pinctrl set $p ip pd; done`
+  calls `pinctrl` itself. Run every motor/GPIO test through the wrapper:
+  `bash tests/run.sh tests/<test>.py` — it pulls 12/13/18/19 down on every exit incl.
+  Ctrl-C and SSH drop (verified on the Pi Dec 1 2026). Don't use the old
+  `python3 ...; for p in ...` one-liner: Ctrl-C skips its pull-down.
 - Before cutting power: `sudo poweroff`, wait for the green LED to stop.
 - Beep-test a new breakout on all 40 pins before wiring it (one had an open IO13 trace).
 - Never power the Pi from USB-C and the buck at the same time.
