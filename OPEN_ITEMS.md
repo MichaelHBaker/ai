@@ -1,39 +1,48 @@
 # Open items — work in progress
 
 Read at the start of every session. Update as items close; delete closed items.
-Last updated: 2026-10-13.
+Last updated: 2026-12-01.
 
 ## 1. GPIO pull-downs are lost when a script exits (OPEN — safety)
 
 When a gpiozero script exits, the PWM pins go back to input with NO pull (`ip pn`), so the
-MDD10A PWM inputs float while motor power is on. After every test, either unplug the
-MDD10A feeds or run `pinctrl set <pin> ip pd` for 12, 13, 18, 19. Permanent fix to do:
-add `gpio=12,13,18,19=ip,pd` to `/boot/firmware/config.txt` (covers boot only), and make
-test scripts leave pins driven low or pulled down on exit.
+MDD10A PWM inputs float while motor power is on. gpiozero resets them at Python exit even if
+the script itself calls `pinctrl`, so the pull-down must run AFTER Python exits. Always run
+tests as:
+
+    python3 tests/<test>.py; for p in 12 13 18 19; do pinctrl set $p ip pd; done
+
+Before cutting power: `sudo poweroff` and wait for the green LED to stop.
+
+Permanent fix still to do: add `gpio=12,13,18,19=ip,pd` to `/boot/firmware/config.txt`
+(covers boot only).
 
 ## 2. Pi 5 bring-up after board replacement (IN PROGRESS)
 
-The original Pi 5 died (solid red; bootloader recovery image would not run on it but did on
-another Pi). Suspected cause: breakout fitted rotated 180°. Replaced with a new Pi 5 8GB.
-Fresh Raspberry Pi OS Lite 64-bit, user `michael`, host `robot.local`, repo at `~/ai`,
-venv `.venv` (system site packages). gpiozero + lgpio import OK.
+The original Pi 5 died (suspected cause: breakout fitted rotated 180°) and was replaced with
+a new Pi 5 8GB.
 
-Done: OS + bootloader (25 Sep 2026) updated, fan (pwm-fan), both cameras (imx708_wide x2,
-stills captured), AI HAT+ 2 (Hailo-10H in lspci), breakout fitted and orientation verified
-from two photos, loose test resistor removed.
-
-Ground terminals now match the reference (pins 6/34 buck, 20 MDD_R, 30 MDD_L; continuity
-checked). Logic-only power-up and PWM dry run passed on all four pins (IO13 wire had to be
-reseated). Motor channels found swapped vs the old docs: FRONT motors are on MDD10A CH2,
-REAR on CH1, both sides. Owner kept the wiring; spreadsheet, SCAD pin table, CLAUDE.md and
-both test scripts were updated to match (Oct 13).
+Done (as of Dec 1 2026):
+- Shop moved. SD re-imaged with Raspberry Pi OS 64-bit (desktop image). Host `robot.local`,
+  user `michael`, key login, Wi-Fi "Lighthouse" (case-sensitive). Laptop `~/.ssh/config` has
+  `Host robot` (HostName robot.local, AddressFamily inet, IdentityFile ~/.ssh/id_ed25519),
+  so `ssh robot` works without a password. Pi has its own GitHub key; `~/ai` cloned; `.venv`
+  with `--system-site-packages`.
+- First GeeekPi breakout had an open trace (IO13 terminal → header pin 33) and was
+  discarded. Replacement beep-tested on all 40 pins.
+- All 14 wheel wires moved to the new breakout per `Sensor_Wiring_Reference.xlsx`: power on
+  2/4/6/34; MDD10A_R on 18/23/19/24, GND 20; MDD10A_L on 12/17/13/27, GND 30.
+- PWM dry run (MDD feeds unplugged): IO18, IO19, IO12, IO13 all ~1 V.
+- **Wheel test PASSED**: every motor name drives the correct wheel; right wheels forward on
+  DIR HIGH, left wheels forward on DIR LOW. Front motors on MDD10A CH2, rear on CH1.
 
 Remaining, in order:
-1. Run `tests/wheel_test.py` with the updated pin map. Record for each motor which wheel
-   moved and which DIR level was forward (expected: right = HIGH, left = LOW).
-2. Reconnect encoders (risers to pins 17 and 9, A/B per the pin table) and rerun
+1. Reconnect encoders (VCC riser → pin 17, GND riser → pin 9, A/B per the pin table) and run
    `tests/power_test.py` (expects 3200 counts per wheel).
-3. Hailo software install (not started).
+2. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
+   `tests/sonar_test.py`.
+3. On the new SD card, re-check `lspci` (Hailo-10H) and the fan (pwm-fan), then install the
+   Hailo software (not started).
 
 ## 3. Claude memory on the owner's PC blocks `git fetch` (OPEN — owner action)
 
@@ -46,6 +55,8 @@ is fine; never commit or push unless I ask." CLAUDE.md now also states this expl
 - Add `~$*` to `.gitignore` so Excel lock files (`~$Sensor_Wiring_Reference.xlsx`) are never
   committed by `git add .`.
 - The original dead Pi 5: keep for a possible warranty claim.
+- The discarded GeeekPi breakout (open IO13 trace): mark it or bin it so it never gets
+  refitted.
 
 ## 5. Design lessons for the next robot (notes, not tasks)
 
@@ -54,3 +65,4 @@ is fine; never commit or push unless I ask." CLAUDE.md now also states this expl
 - Pluggable screw terminal blocks at every deck crossing (no DuPont).
 - SD slot, power button, status LED and USB-C reachable with the robot assembled.
 - Label both ends of every wire.
+- Beep-test every breakout/adapter pin-to-pin before wiring it.

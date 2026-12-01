@@ -58,6 +58,11 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 - GPIO breakout (GeeekPi) orientation: the 5V/5V/GND end goes AWAY from the USB/Ethernet
   ports. Rotated 180° it puts buck 5V onto pin 39 (GND) and pin 37 (GPIO 26) — a dead
   short. Suspected cause of a dead Pi 5 in Oct 2026.
+- gpiozero leaves the PWM pins floating (`ip pn`) when Python exits, even if the script
+  calls `pinctrl` itself. Run every test as
+  `python3 tests/<test>.py; for p in 12 13 18 19; do pinctrl set $p ip pd; done`
+- Before cutting power: `sudo poweroff`, wait for the green LED to stop.
+- Beep-test a new breakout on all 40 pins before wiring it (one had an open IO13 trace).
 - Never power the Pi from USB-C and the buck at the same time.
 - If the breakout is off the Pi, the MDD10A PWM inputs float and the motors can run at full
   speed. Motor power stays off unless the full stack is seated.
@@ -69,7 +74,9 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 - Do not tin wire ends that go into screw clamps.
 
 ## Bring-up checks (fresh Pi)
-- Raspberry Pi OS Lite 64-bit, user `michael`, host `robot.local`, repo at `~/ai`.
+- Raspberry Pi OS 64-bit (desktop image, Dec 2026), user `michael`, host `robot.local`,
+  repo at `~/ai`. Wi-Fi "Lighthouse" (case-sensitive). From the laptop: `ssh robot`
+  (key login, `Host robot` in `~/.ssh/config`).
 - `rpicam-hello --list-cameras` → two imx708_wide (add `-n` to rpicam-still: no monitor)
 - `lspci` → Hailo-10H
 - `cat /sys/class/thermal/cooling_device0/type` → pwm-fan
