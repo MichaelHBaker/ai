@@ -14,8 +14,18 @@ tests as:
 
 Before cutting power: `sudo poweroff` and wait for the green LED to stop.
 
-Permanent fix still to do: add `gpio=12,13,18,19=ip,pd` to `/boot/firmware/config.txt`
-(covers boot only).
+Caveat: Ctrl-C probably skips the `; for p ...` part (interactive bash drops the rest of
+the line when Python dies from SIGINT), and an SSH drop kills it too.
+
+Fixes, in order:
+1. `tests/run.sh` wrapper (added Dec 1, NOT YET VERIFIED ON THE PI): a separate bash
+   process whose EXIT trap pulls the pins down on normal exit, crash, Ctrl-C, SSH drop.
+   Usage: `bash tests/run.sh tests/<test>.py`. Verify with `pwm_hold_all.py` + Ctrl-C,
+   then make it the standard way to run tests (and update CLAUDE.md's safety rule).
+2. Add `gpio=12,13,18,19=ip,pd` to `/boot/firmware/config.txt` (covers boot only).
+3. Real fix: 10 kΩ pull-down from each PWM input to signal GND at the MDD10A end (PWM1/PWM2
+   and GND clamps, both drivers). Covers every case incl. breakout off. Wiring change —
+   update the spreadsheet and SCAD pin table notes.
 
 ## 2. Pi 5 bring-up after board replacement (IN PROGRESS)
 
