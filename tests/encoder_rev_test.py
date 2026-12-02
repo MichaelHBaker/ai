@@ -25,7 +25,9 @@ MOTORS = {
 # We count only A RISING edges = 1/4 of that = 800 per wheel turn.
 # (Measured Dec 1 2026: 793 for one marked hand turn; 800-810 under power.)
 COUNTS_PER_REV = 800
-TOLERANCE = 0.05        # pass if final count is within 5% (coasting adds a few counts)
+# PASS = reached 800 within TIMEOUT_S, at most TOLERANCE over when power was cut.
+# The coast after power-off (~40-50 counts at SPIN_DUTY, Dec 2 2026) is reported, not judged.
+TOLERANCE = 0.05
 PWM_FREQ = 1000         # same as wheel_test.py
 SPIN_DUTY = 0.45        # moderate speed -- keeps encoder pulse rate trackable
 TIMEOUT_S = 10
@@ -53,16 +55,21 @@ def spin_one_revolution(name, pins):
                 timed_out = True
                 break
         pwm.off()
+        at_stop = count
         elapsed = time.time() - start
-        time.sleep(0.3)             # let it coast to a stop; count the coast too
+        time.sleep(0.3)             # let it coast to a stop
     finally:
         pwm.close()
         direction.close()
         encoder.close()
 
-    ok = (not timed_out) and abs(count - COUNTS_PER_REV) <= COUNTS_PER_REV * TOLERANCE
-    note = "TIMED OUT - check encoder A wire/pin" if timed_out else f"{elapsed:.1f}s"
-    print(f"  {name}: {count} counts ({note})  {'PASS' if ok else 'FAIL'}")
+    coast = count - at_stop
+    ok = (not timed_out) and at_stop <= COUNTS_PER_REV * (1 + TOLERANCE)
+    if timed_out:
+        note = f"TIMED OUT at {at_stop} - check encoder A wire/pin"
+    else:
+        note = f"{at_stop} at power-off in {elapsed:.1f}s, +{coast} coast = {count} total"
+    print(f"  {name}: {note}  {'PASS' if ok else 'FAIL'}")
     return ok
 
 
