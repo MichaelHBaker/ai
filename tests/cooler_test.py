@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Cooler test: load all 4 CPU cores and watch SoC temperature and fan state.
+
+No GPIO, no motor power needed.
+
+    python3 tests/cooler_test.py [seconds]      (default 60)
+
+Pass: the fan steps up (cur_state > 0) as the SoC warms, and temperature levels off
+instead of climbing toward the 80+ C throttle point.
+"""
+import multiprocessing
+import sys
+import time
+
+FAN = "/sys/class/thermal/cooling_device0"
+TEMP = "/sys/class/thermal/thermal_zone0/temp"
+
+
+def read(path):
+    with open(path) as f:
+        return f.read().strip()
+
+
+def burn(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        pass
+
+
+def main():
+    seconds = int(sys.argv[1]) if len(sys.argv) > 1 else 60
+    fan_type = read(f"{FAN}/type")
+    fan_max = read(f"{FAN}/max_state")
+    print(f"Cooling device: {fan_type} (states 0-{fan_max}). Loading 4 cores for {seconds}s.\n")
+
+    procs = [multiprocessing.Process(target=burn, args=(seconds,)) for _ in range(4)]
+    for p in procs:
+        p.start()
+    peak_fan = 0
+    try:
+        start = time.time()
+        while any(p.is_alive() for p in procs):
+            temp = int(read(TEMP)) / 1000
+            fan = int(read(f"{FAN}/cur_state"))
+            peak_fan = max(peak_fan, fan)
+            print(f"  t={time.time() - start:4.0f}s  SoC {temp:5.1f} C  fan state {fan}")
+            time.sleep(5)
+    except KeyboardInterrupt:
+        print("\nStopping load...")
+    finally:
+        for p in procs:
+            p.terminate()
+
+    print(f"\nPeak fan state: {peak_fan}/{fan_max} -> "
+          f"{'fan responded' if peak_fan > 0 else 'FAN NEVER CAME ON - check fan / thermal config'}")
+
+
+if __name__ == "__main__":
+    main()

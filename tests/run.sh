@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a motor test and ALWAYS pull the MDD10A PWM pins down afterwards.
 #
-#   bash tests/run.sh tests/power_test.py [args...]
+#   bash tests/run.sh tests/encoder_rev_test.py [args...]
 #
 # Why: when Python exits, gpiozero/lgpio release GPIO 12/13/18/19 to input with NO pull,
 # so the MDD10A PWM inputs float while motor power may still be on (OPEN_ITEMS item 1).

@@ -101,7 +101,9 @@
 //          confirms PWM/DIR signal integrity AND encoder wiring together),
 //          ⚠ CORRECTED Dec 2026: the test counted only A rising edges = 800 per
 //          wheel turn, so "3200" was really 4 turns, and reaching it only proved
-//          pulses arrived (the loop stops at 3200). power_test.py now uses 800.
+//          pulses arrived (the loop stops at 3200). power_test.py was split (Dec
+//          2026) into tests/encoder_rev_test.py (800/turn), cooler_test.py and
+//          audio_test.py. Re-run under power Dec 1 2026: all 4 wheels 800-810.
 //          and the mic/speaker record-playback loop re-verified clean with
 //          all of the above running simultaneously. No Pi brownout/reset,
 //          no audio glitches. Wire colors used: DIR=orange, PWM=red,

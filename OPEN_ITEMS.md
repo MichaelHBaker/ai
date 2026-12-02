@@ -55,11 +55,14 @@ Done (as of Dec 1 2026):
 - Counts per wheel turn measured: 793 A-rising edges for one marked RF turn → 800 per turn
   (3200 full quadrature). `power_test.py` had `COUNTS_PER_REV = 3200` while counting A
   rising only, i.e. 4 turns; fixed to 800.
+- **Motor-powered encoder run PASSED**: r_f 810, r_b 800, l_f 807, l_b 802 (target 800).
+- `power_test.py` split into three single-purpose tests: `encoder_rev_test.py` (one wheel
+  turn per motor, PASS/FAIL, motor power), `cooler_test.py` (CPU load + fan state),
+  `audio_test.py` (mic → speaker; card numbers as args). Mic and speaker not connected yet.
 
 Remaining, in order:
-1. Motor-powered encoder run: `bash tests/run.sh tests/power_test.py` (safe power-up order,
-   robot on stand). Each wheel should do ONE turn and report 800 counts without timing out.
-   Note it also loads the CPU and runs the mic/speaker loop.
+1. Confirm `bash tests/run.sh tests/encoder_rev_test.py` (all PASS, each wheel ~1 turn
+   forward — watch it), and `python3 tests/cooler_test.py` (fan state rises).
 2. Fix `dir` in `tests/enc_check.py` (reads B too late at speed) — use gpiozero
    `RotaryEncoder` for proper quadrature decoding.
 3. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
