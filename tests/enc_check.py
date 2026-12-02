@@ -1,67 +1,55 @@
 #!/usr/bin/env python3
-"""Hand-spin encoder check - LOGIC ONLY, no motor power needed (keep MDD10A feeds unplugged).
+"""Hand-spin encoder check - touches no motor GPIO, safe with everything plugged in.
 
-Reads A and B on all four encoders and prints live counts. Turn ONE wheel slowly by hand
-and check that only that wheel's A and B counts move, both of them.
+Decodes A/B quadrature on all four encoders with gpiozero's RotaryEncoder, so the
+count is signed (direction) and correct at any hand speed. Turn ONE wheel at a time.
 
     bash tests/run.sh tests/enc_check.py        (Ctrl-C to stop)
 
-dir = net quadrature steps (A rising with B low = +1, with B high = -1). Turning a wheel
-the robot's forward way should give opposite signs on the right and left side - the
-left-side mirror is done in software (enc A/B swapped in code), not in the wiring.
+Each field: wheel, live A/B levels, signed steps.
+- steps: one per full quadrature cycle = 800 per wheel turn (same as encoder_rev_test).
+- Left wheels have A/B swapped in software (the left-side mirror; never swap wires),
+  so turning ANY wheel FORWARD should move its steps the same way on all four.
+- Diagnosis: a level that flips while steps stay 0 means the OTHER channel is missing.
 """
 import time
-from gpiozero import DigitalInputDevice
+from gpiozero import RotaryEncoder
 
-# Pins per Sensor_Wiring_Reference.xlsx / SCAD MASTER PIN TABLE (BCM numbers).
+# Pins per Sensor_Wiring_Reference.xlsx / SCAD MASTER PIN TABLE (BCM): (yellow A, white B).
+# Left side listed as (B, A): the software mirror from CLAUDE.md.
 ENCODERS = {
-    "LF mtr_l_f": (20, 21),   # yellow pin 38, white pin 40
-    "RF mtr_r_f": (5, 6),     # yellow pin 29, white pin 31
-    "LR mtr_l_b": (16, 26),   # yellow pin 36, white pin 37
-    "RR mtr_r_b": (25, 22),   # yellow pin 22, white pin 15
+    "LF": (21, 20),   # mtr_l_f  A=GPIO20 pin 38, B=GPIO21 pin 40 (swapped: mirror)
+    "RF": (5, 6),     # mtr_r_f  A=GPIO5  pin 29, B=GPIO6  pin 31
+    "LR": (26, 16),   # mtr_l_b  A=GPIO16 pin 36, B=GPIO26 pin 37 (swapped: mirror)
+    "RR": (25, 22),   # mtr_r_b  A=GPIO25 pin 22, B=GPIO22 pin 15
 }
 
-counts = {name: {"A": 0, "B": 0, "dir": 0} for name in ENCODERS}
-devices = []
+# Set from the Dec 2026 hand test: +1 if forward reads positive with this mapping, else -1.
+FORWARD_SIGN = 1
 
-for name, (pin_a, pin_b) in ENCODERS.items():
-    a = DigitalInputDevice(pin_a)
-    b = DigitalInputDevice(pin_b)
-    c = counts[name]
+rotors = {name: RotaryEncoder(a, b, max_steps=0) for name, (a, b) in ENCODERS.items()}
 
-    def on_a(c=c, b=b):
-        c["A"] += 1
-        c["dir"] += -1 if b.value else 1
-
-    def on_b(c=c):
-        c["B"] += 1
-
-    a.when_activated = on_a
-    b.when_activated = on_b
-    devices += [a, b]
-
-print("Turn one wheel at a time by hand. Ctrl-C to stop.\n")
-print("Each field: wheel, live A/B levels, A edge count, B edge count, dir.")
-print("A new line prints only when something changes.\n")
-
-pairs = list(zip(ENCODERS, zip(devices[::2], devices[1::2])))
 
 def status():
-    # Compact (fits ~80 cols): "LF 11 a12 b11 +12" = live A/B levels, edge counts, dir.
     return " | ".join(
-        f"{n.split()[0]} {d_a.value}{d_b.value} a{counts[n]['A']} b{counts[n]['B']} "
-        f"{counts[n]['dir']:+d}"
-        for n, (d_a, d_b) in pairs)
+        f"{n} {int(r.a.value)}{int(r.b.value)} {FORWARD_SIGN * r.steps:+d}"
+        for n, r in rotors.items())
+
+
+print("Turn one wheel at a time by hand. Ctrl-C to stop.")
+print("Each field: wheel, live A/B levels, signed steps (800 per wheel turn).")
+print("A new line prints only when something changes.\n")
 
 try:
     last = None
     while True:
         line = status()
-        if line != last:          # print a new line only when something changes
+        if line != last:
             print(line, flush=True)
             last = line
         time.sleep(0.05)
 except KeyboardInterrupt:
-    print("\n\nFinal:")
-    for n, c in counts.items():
-        print(f"  {n}: A={c['A']} B={c['B']} dir={c['dir']:+d}")
+    print("\n\nFinal steps (forward should be positive on every wheel):")
+    for n, r in rotors.items():
+        s = FORWARD_SIGN * r.steps
+        print(f"  {n}: {s:+d}  ({s / 800:+.2f} turns)")
