@@ -72,9 +72,9 @@ Remaining, in order:
    `RotaryEncoder` for proper quadrature decoding.
 3. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
    `bash tests/run.sh tests/sonar_test.py`.
-4. On the new SD card, re-check `lspci` (Hailo-10H) and both cameras
-   (`rpicam-hello --list-cameras`), then install the Hailo software (not started).
-   Fan done (see above).
+4. Install the Hailo software (not started). Hardware re-checked on the new card Dec 2:
+   `lspci` shows the Hailo-10H; `rpicam-hello --list-cameras` shows two imx708_wide
+   (i2c@88000 and i2c@80000). Fan done (see above).
 
 ## 3. Claude memory on the owner's PC blocks `git fetch` (OPEN — owner action)
 
