@@ -28,8 +28,8 @@ DECISION Dec 2 2026 (owner): the software solution is sufficient; hardware pull-
 resistors at the MDD10A inputs are NOT being fitted, and the top deck is being screwed
 down. Accepted residual risk — the PWM inputs can float with motor power on only if:
 the wrapper is SIGKILLed, the Pi loses power or crashes hard, or the breakout is off the Pi.
-Mitigation: keep the existing rules — motor power off unless the full stack is seated; pull
-the fuse for real isolation. Revisit only if the deck is opened for another reason.
+Mitigation: keep the existing rules — motor power off unless the full stack is seated; unplug
+the battery for real isolation (breaks both poles). Revisit only if the deck is opened for another reason.
 
 ## 2. Pi 5 bring-up after board replacement (IN PROGRESS)
 

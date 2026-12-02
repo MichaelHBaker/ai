@@ -55,7 +55,11 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
      start otherwise — no separate `pinctrl get` step needed when using it.
   3. Only then motor power, robot on a stand, wheels off the bench.
 - The rocker switch breaks battery POSITIVE only. Negative stays connected. For real
-  isolation pull the 25A fuse or unplug the battery XT60.
+  isolation UNPLUG THE BATTERY (preferred, owner Dec 2026): it breaks both poles and is the
+  easiest to reach. Pulling the 25A fuse also works but breaks positive only.
+  `sudo poweroff` first and wait for the green LED to stop. The pack side is the female
+  T-plug (shrouded contacts) — no cover needed; the robot-side male blades are dead once
+  unplugged.
 - GPIO breakout (GeeekPi) orientation: the 5V/5V/GND end goes AWAY from the USB/Ethernet
   ports. Rotated 180° it puts buck 5V onto pin 39 (GND) and pin 37 (GPIO 26) — a dead
   short. Suspected cause of a dead Pi 5 in Oct 2026.
