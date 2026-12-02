@@ -24,8 +24,11 @@ ENCODERS = {
     "RR": (25, 22),   # mtr_r_b  A=GPIO25 pin 22, B=GPIO22 pin 15
 }
 
-# Set from the Dec 2026 hand test: +1 if forward reads positive with this mapping, else -1.
-FORWARD_SIGN = 1
+# Measured Dec 2 2026: with this mapping (left side A/B swapped) a FORWARD hand turn gives
+# NEGATIVE raw RotaryEncoder steps on all four wheels (RF -360, RR -368, LF -288, LR -330
+# for ~half turns; turning back returned each to near 0). So forward = -raw. Drive code
+# should use the same pin order and sign.
+FORWARD_SIGN = -1
 
 rotors = {name: RotaryEncoder(a, b, max_steps=0) for name, (a, b) in ENCODERS.items()}
 
