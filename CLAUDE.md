@@ -82,5 +82,7 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
   (key login, `Host robot` in `~/.ssh/config`).
 - `rpicam-hello --list-cameras` → two imx708_wide (add `-n` to rpicam-still: no monitor)
 - `lspci` → Hailo-10H
-- `cat /sys/class/thermal/cooling_device0/type` → pwm-fan
+- `cat /sys/class/thermal/cooling_device*/type` → pwm-fan. If missing, the fan node is
+  disabled: add `dtparam=cooling_fan=on` under `[all]` in `/boot/firmware/config.txt` and
+  reboot (needed on the Dec 2026 card). Then `bash tests/run.sh tests/cooler_test.py`.
 - Python: venv with `--system-site-packages` so gpiozero/lgpio/picamera2 are visible.

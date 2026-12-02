@@ -63,14 +63,18 @@ Done (as of Dec 1 2026):
 Remaining, in order:
 1. `encoder_rev_test.py` ALL PASS Dec 2 2026 (803-805 counts at power-off, +39-48 coast,
    0.7 s per turn at 45% duty); `run.sh` pre-start lo check confirmed working. All four
-   wheels confirmed turning FORWARD by eye. DONE. Next: `bash tests/run.sh tests/cooler_test.py`
-   (no GPIO, safe with MDD10A feeds connected; fan state should rise).
+   wheels confirmed turning FORWARD by eye. DONE. Cooler: on the new card the fan
+   device tree node was `disabled` (no cooling_device, no pwmfan hwmon) although the fan
+   was plugged in. Fixed by adding `dtparam=cooling_fan=on` under `[all]` in
+   `/boot/firmware/config.txt` (backup `config.txt.bak`). `cooler_test.py` PASSED Dec 2:
+   fan state 1 at ~53 C, 2 at ~59 C, SoC levelled at 59-60 C under 4-core load.
 2. Fix `dir` in `tests/enc_check.py` (reads B too late at speed) — use gpiozero
    `RotaryEncoder` for proper quadrature decoding.
 3. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
    `bash tests/run.sh tests/sonar_test.py`.
-4. On the new SD card, re-check `lspci` (Hailo-10H) and the fan (pwm-fan), then install the
-   Hailo software (not started).
+4. On the new SD card, re-check `lspci` (Hailo-10H) and both cameras
+   (`rpicam-hello --list-cameras`), then install the Hailo software (not started).
+   Fan done (see above).
 
 ## 3. Claude memory on the owner's PC blocks `git fetch` (OPEN — owner action)
 
