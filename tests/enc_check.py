@@ -41,18 +41,26 @@ for name, (pin_a, pin_b) in ENCODERS.items():
     devices += [a, b]
 
 print("Turn one wheel at a time by hand. Ctrl-C to stop.\n")
-print("Idle levels:", ", ".join(
-    f"{n.split()[0]} A={d_a.value} B={d_b.value}"
-    for n, (d_a, d_b) in zip(ENCODERS, zip(devices[::2], devices[1::2]))))
-print()
+print("Each field: wheel, live A/B levels, A edge count, B edge count, dir.")
+print("A new line prints only when something changes.\n")
+
+pairs = list(zip(ENCODERS, zip(devices[::2], devices[1::2])))
+
+def status():
+    # Compact (fits ~80 cols): "LF 11 a12 b11 +12" = live A/B levels, edge counts, dir.
+    return " | ".join(
+        f"{n.split()[0]} {d_a.value}{d_b.value} a{counts[n]['A']} b{counts[n]['B']} "
+        f"{counts[n]['dir']:+d}"
+        for n, (d_a, d_b) in pairs)
 
 try:
+    last = None
     while True:
-        line = "  ".join(
-            f"{n.split()[0]}: A{c['A']:>6} B{c['B']:>6} dir{c['dir']:>+6}"
-            for n, c in counts.items())
-        print("\r" + line, end="", flush=True)
-        time.sleep(0.2)
+        line = status()
+        if line != last:          # print a new line only when something changes
+            print(line, flush=True)
+            last = line
+        time.sleep(0.05)
 except KeyboardInterrupt:
     print("\n\nFinal:")
     for n, c in counts.items():
