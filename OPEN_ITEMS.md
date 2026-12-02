@@ -3,7 +3,7 @@
 Read at the start of every session. Update as items close; delete closed items.
 Last updated: 2026-12-02.
 
-## 1. GPIO pull-downs are lost when a script exits (OPEN — safety)
+## 1. GPIO pull-downs are lost when a script exits (CLOSED Dec 2 — software fix, risk accepted)
 
 When a gpiozero script exits, the PWM pins go back to input with NO pull (`ip pn`), so the
 MDD10A PWM inputs float while motor power is on. gpiozero resets them at Python exit even if
@@ -20,11 +20,16 @@ skips its pull-down.)
 
 Before cutting power: `sudo poweroff` and wait for the green LED to stop.
 
-Remaining fixes:
-1. Add `gpio=12,13,18,19=ip,pd` to `/boot/firmware/config.txt` (covers boot only).
-2. Real fix: 10 kΩ pull-down from each PWM input to signal GND at the MDD10A end (PWM1/PWM2
-   and GND clamps, both drivers). Covers every case incl. breakout off. Wiring change —
-   update the spreadsheet and SCAD pin table notes.
+Also DONE: `run.sh` pulls the pins down and checks all four read lo BEFORE each test.
+Boot state already has the pull-downs on (`no pd` after a fresh boot, seen Dec 1), so the
+`config.txt` gpio line is not needed.
+
+DECISION Dec 2 2026 (owner): the software solution is sufficient; hardware pull-down
+resistors at the MDD10A inputs are NOT being fitted, and the top deck is being screwed
+down. Accepted residual risk — the PWM inputs can float with motor power on only if:
+the wrapper is SIGKILLed, the Pi loses power or crashes hard, or the breakout is off the Pi.
+Mitigation: keep the existing rules — motor power off unless the full stack is seated; pull
+the fuse for real isolation. Revisit only if the deck is opened for another reason.
 
 ## 2. Pi 5 bring-up after board replacement (IN PROGRESS)
 
