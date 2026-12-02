@@ -1,7 +1,7 @@
 # Open items — work in progress
 
 Read at the start of every session. Update as items close; delete closed items.
-Last updated: 2026-12-01.
+Last updated: 2026-12-02.
 
 ## 1. GPIO pull-downs are lost when a script exits (OPEN — safety)
 
