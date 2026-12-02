@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Cooler test: load all 4 CPU cores and watch SoC temperature and fan state.
 
-No GPIO, no motor power needed.
+Touches no GPIO, so it is safe with the MDD10A feeds connected. Run it through the
+wrapper anyway, so the PWM pins are checked lo before and pulled down after:
 
-    python3 tests/cooler_test.py [seconds]      (default 60)
+    bash tests/run.sh tests/cooler_test.py [seconds]      (default 60)
 
 Pass: the fan steps up (cur_state > 0) as the SoC warms, and temperature levels off
 instead of climbing toward the 80+ C throttle point.

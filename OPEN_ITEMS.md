@@ -63,8 +63,8 @@ Done (as of Dec 1 2026):
 Remaining, in order:
 1. `encoder_rev_test.py` ALL PASS Dec 2 2026 (803-805 counts at power-off, +39-48 coast,
    0.7 s per turn at 45% duty); `run.sh` pre-start lo check confirmed working. All four
-   wheels confirmed turning FORWARD by eye. DONE. Next: `python3 tests/cooler_test.py`
-   (no motor power needed; fan state should rise).
+   wheels confirmed turning FORWARD by eye. DONE. Next: `bash tests/run.sh tests/cooler_test.py`
+   (no GPIO, safe with MDD10A feeds connected; fan state should rise).
 2. Fix `dir` in `tests/enc_check.py` (reads B too late at speed) — use gpiozero
    `RotaryEncoder` for proper quadrature decoding.
 3. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
