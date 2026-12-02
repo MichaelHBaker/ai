@@ -99,6 +99,9 @@
 //          the adhesive thermal pad), each of the 4 wheels spun exactly one
 //          encoder-counted revolution (3200 counts = 64 CPR x 50:1 gearbox,
 //          confirms PWM/DIR signal integrity AND encoder wiring together),
+//          ⚠ CORRECTED Dec 2026: the test counted only A rising edges = 800 per
+//          wheel turn, so "3200" was really 4 turns, and reaching it only proved
+//          pulses arrived (the loop stops at 3200). power_test.py now uses 800.
 //          and the mic/speaker record-playback loop re-verified clean with
 //          all of the above running simultaneously. No Pi brownout/reset,
 //          no audio glitches. Wire colors used: DIR=orange, PWM=red,
@@ -868,7 +871,13 @@
 //     Anything you read that describes a 4-wire pin-1 joint, or the riser landing on
 //     pin 1, predates this.
 //   Mid-deck JST connectors eliminated — all encoder pigtails soldered to extensions,
-//   heat-shrunk. The Pi-end termination is the only encoder disconnect point, and as of
+//   heat-shrunk. That means ALL EIGHT A/B wires carry a 1:1 solder splice BELOW DECK 1
+//   (Pi pin → extension → splice → native pigtail → sealed encoder), two hops each in
+//   the wiring spreadsheet. The encoder end cannot be probed — diagnose from the Pi:
+//   tests/enc_check.py (hand-spin, logic only) and `pinctrl set N ip pu; pinctrl get N`
+//   (hi = nothing driving the pin = open circuit). All 8 verified Dec 1 2026; the one
+//   fault (mtr_r_f B, pin 31) was a bad screw clamp at the Pi, not the splice.
+//   Counts: 800 A-rising edges per wheel turn = 3200 full quadrature (64 CPR × 50:1). The Pi-end termination is the only encoder disconnect point, and as of
 //   Aug 2026 it is a SCREW CLAMP on the GeeekPi breakout (BOM 16c), not a Dupont contact.
 //   28 AWG Dupont wire is the bottom of that board's rated 18-28 AWG range — in spec, but
 //   watch for splayed strands; do not tin the ends.

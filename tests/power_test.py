@@ -13,7 +13,11 @@ MOTORS = {
     "mtr_l_b": {"pwm": 12, "dir": 17, "enc_a": 16},
 }
 
-COUNTS_PER_REV = 3200   # Pololu 37D: 64 CPR motor shaft x 50:1 gearbox
+# Pololu 37D: 64 CPR (full quadrature) x 50:1 gearbox = 3200 quadrature counts per wheel
+# turn. This test counts only A RISING edges (when_activated on enc_a), which is 1/4 of
+# that: 800 per wheel turn. Measured by hand Dec 1 2026: 793 for one marked RF turn.
+# (Was 3200 until Dec 2026, which spun every wheel 4 turns, not one.)
+COUNTS_PER_REV = 800
 SPIN_DUTY = 0.45        # moderate speed -- keeps encoder pulse rate trackable
 TEMP_THRESHOLD_C = 65.0
 

@@ -44,13 +44,27 @@ Done (as of Dec 1 2026):
 - PWM dry run (MDD feeds unplugged): IO18, IO19, IO12, IO13 all ~1 V.
 - **Wheel test PASSED**: every motor name drives the correct wheel; right wheels forward on
   DIR HIGH, left wheels forward on DIR LOW. Front motors on MDD10A CH2, rear on CH1.
+- Breakout was loose on the short HAT header pins (bad contact, 0 V readings); now screwed
+  down with the screws/spacers supplied with it. Firm.
+- Sudo asked for a password: the re-image never created `010_pi-nopasswd`. Added
+  `/etc/sudoers.d/020_michael-power` (NOPASSWD for poweroff/reboot only).
+- **Encoders reconnected and all 8 A/B wires verified** with `tests/enc_check.py`
+  (hand-spin, logic only): each wheel moves only its own A and B. One fault found and fixed:
+  RF B (pin 31) was open — bad screw clamp at the Pi, cured by re-stripping/re-clamping.
+  All A/B wires carry a 1:1 solder splice below deck 1 (now in the spreadsheet).
+- Counts per wheel turn measured: 793 A-rising edges for one marked RF turn → 800 per turn
+  (3200 full quadrature). `power_test.py` had `COUNTS_PER_REV = 3200` while counting A
+  rising only, i.e. 4 turns; fixed to 800.
 
 Remaining, in order:
-1. Reconnect encoders (VCC riser → pin 17, GND riser → pin 9, A/B per the pin table) and run
-   `bash tests/run.sh tests/power_test.py` (expects 3200 counts per wheel).
-2. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
+1. Motor-powered encoder run: `bash tests/run.sh tests/power_test.py` (safe power-up order,
+   robot on stand). Each wheel should do ONE turn and report 800 counts without timing out.
+   Note it also loads the CPU and runs the mic/speaker loop.
+2. Fix `dir` in `tests/enc_check.py` (reads B too late at speed) — use gpiozero
+   `RotaryEncoder` for proper quadrature decoding.
+3. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
    `bash tests/run.sh tests/sonar_test.py`.
-3. On the new SD card, re-check `lspci` (Hailo-10H) and the fan (pwm-fan), then install the
+4. On the new SD card, re-check `lspci` (Hailo-10H) and the fan (pwm-fan), then install the
    Hailo software (not started).
 
 ## 3. Claude memory on the owner's PC blocks `git fetch` (OPEN — owner action)
