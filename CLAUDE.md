@@ -50,8 +50,9 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 ## Safety rules
 - Safe power-up order for any new or disturbed wiring:
   1. Logic only — unplug the MDD10A feeds (XT60 #1 = right, #2 = left on the BFRC bus).
-  2. Check signal states (`pinctrl get 12,13,18,19` — PWM pins must be low) and dry-run
-     tests with a meter on the outputs.
+  2. Dry-run tests with a meter on the outputs. PWM pins must be low: `tests/run.sh` now
+     pulls 12/13/18/19 down and checks all four read lo before every test, and refuses to
+     start otherwise — no separate `pinctrl get` step needed when using it.
   3. Only then motor power, robot on a stand, wheels off the bench.
 - The rocker switch breaks battery POSITIVE only. Negative stays connected. For real
   isolation pull the 25A fuse or unplug the battery XT60.

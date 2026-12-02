@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Run a motor test and ALWAYS pull the MDD10A PWM pins down afterwards.
+# Run a motor test with the MDD10A PWM pins pulled down and checked LOW before it starts,
+# and ALWAYS pulled down afterwards. This replaces the manual `pinctrl get 12,13,18,19`
+# check in the safe power-up order: if any PWM pin will not read lo with its pull-down
+# on, something is driving it high (wiring fault) and the test is not started.
 #
 #   bash tests/run.sh tests/encoder_rev_test.py [args...]
 #
@@ -43,6 +46,20 @@ fi
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="$REPO/.venv/bin/python"
 [ -x "$PY" ] || PY=python3
+
+# Pre-check: pull the PWM pins down and confirm each reads lo before any test runs.
+for p in $PWM_PINS; do
+    pinctrl set "$p" ip pd
+done
+STATE="$(pinctrl get 12,13,18,19)"
+echo "--- run.sh: PWM pins before start ---"
+echo "$STATE"
+if [ "$(echo "$STATE" | grep -c '| lo')" -ne 4 ]; then
+    echo "run.sh: ABORT - a PWM pin is not lo with its pull-down on (something is driving" >&2
+    echo "it high). Unplug the MDD10A feeds and check the PWM wiring before testing." >&2
+    exit 3
+fi
+echo "--- all four lo, starting test ---"
 
 "$PY" "$@"
 exit $?
