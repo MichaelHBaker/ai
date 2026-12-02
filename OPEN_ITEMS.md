@@ -61,8 +61,10 @@ Done (as of Dec 1 2026):
   `audio_test.py` (mic → speaker; card numbers as args). Mic and speaker not connected yet.
 
 Remaining, in order:
-1. Confirm `bash tests/run.sh tests/encoder_rev_test.py` (all PASS, each wheel ~1 turn
-   forward — watch it), and `python3 tests/cooler_test.py` (fan state rises).
+1. `encoder_rev_test.py` ALL PASS Dec 2 2026 (803-805 counts at power-off, +39-48 coast,
+   0.7 s per turn at 45% duty); `run.sh` pre-start lo check confirmed working. All four
+   wheels confirmed turning FORWARD by eye. DONE. Next: `python3 tests/cooler_test.py`
+   (no motor power needed; fan state should rise).
 2. Fix `dir` in `tests/enc_check.py` (reads B too late at speed) — use gpiozero
    `RotaryEncoder` for proper quadrature decoding.
 3. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
