@@ -98,6 +98,8 @@ def cal_report(z_true, label):
     samples = []
 
     def report(dets):
+        if len(samples) >= CAL_SAMPLES:
+            return          # already saved; waiting for the main thread to stop
         pairs = [p for p in match(dets) if label in (None, p[0])]
         if len(pairs) != 1:
             print(f"  need exactly one matched {label or 'object'}, see {len(pairs)}", flush=True)
