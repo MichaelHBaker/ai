@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Live camera stream over HTTP (MJPEG) - view it in any browser on the LAN.
+"""Live stream of BOTH cameras side by side over HTTP (MJPEG) - view in any browser.
 
 Touches no motor GPIO, safe with everything plugged in. Run through the wrapper:
 
-    bash tests/run.sh tests/cam_stream.py [camera] [port]     (defaults: 0, 8000)
+    bash tests/run.sh tests/cam_stream.py [port]        (default 8000)
 
 Then open  http://robot.local:8000/  (Ctrl-C on the Pi to stop).
-camera 0 / 1 = the two imx708_wide (order as listed by rpicam-hello --list-cameras).
+Each camera also has its own stream: /cam0.mjpg and /cam1.mjpg.
+Camera 0 / 1 = order as listed by rpicam-hello --list-cameras; the page labels them so
+you can tell which is left and which is right (cover one lens to check).
 """
 import io
 import socketserver
@@ -18,14 +20,16 @@ from picamera2 import Picamera2
 from picamera2.encoders import MJPEGEncoder
 from picamera2.outputs import FileOutput
 
-CAM = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8000
-SIZE = (1280, 720)
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
+SIZE = (960, 540)      # per camera; two streams at once, keep it modest
 
-PAGE = f"""<html><head><title>robot cam {CAM}</title></head>
-<body style="margin:0;background:#111">
-<img src="/stream.mjpg" style="width:100%;height:auto"/>
-</body></html>""".encode()
+PAGE = b"""<html><head><title>robot cams</title></head>
+<body style="margin:0;background:#111;color:#ccc;font-family:sans-serif">
+<div style="display:flex;gap:4px">
+  <div style="flex:1"><div>cam 0</div><img src="/cam0.mjpg" style="width:100%"/></div>
+  <div style="flex:1"><div>cam 1</div><img src="/cam1.mjpg" style="width:100%"/></div>
+</div>
+</body></html>"""
 
 
 class StreamingOutput(io.BufferedIOBase):
@@ -39,6 +43,9 @@ class StreamingOutput(io.BufferedIOBase):
             self.condition.notify_all()
 
 
+outputs = {}   # "/cam0.mjpg" -> StreamingOutput
+
+
 class Handler(server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/", "/index.html"):
@@ -47,16 +54,17 @@ class Handler(server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(PAGE)))
             self.end_headers()
             self.wfile.write(PAGE)
-        elif self.path == "/stream.mjpg":
+        elif self.path in outputs:
+            out = outputs[self.path]
             self.send_response(200)
             self.send_header("Cache-Control", "no-cache, private")
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=FRAME")
             self.end_headers()
             try:
                 while True:
-                    with output.condition:
-                        output.condition.wait()
-                        frame = output.frame
+                    with out.condition:
+                        out.condition.wait()
+                        frame = out.frame
                     self.wfile.write(b"--FRAME\r\n")
                     self.send_header("Content-Type", "image/jpeg")
                     self.send_header("Content-Length", str(len(frame)))
@@ -77,14 +85,20 @@ class Server(socketserver.ThreadingMixIn, server.HTTPServer):
     daemon_threads = True
 
 
-picam2 = Picamera2(CAM)
-picam2.configure(picam2.create_video_configuration(main={"size": SIZE}))
-output = StreamingOutput()
-picam2.start_recording(MJPEGEncoder(), FileOutput(output))
-print(f"Camera {CAM} streaming at http://robot.local:{PORT}/  (Ctrl-C to stop)")
+cams = []
+for i in (0, 1):
+    cam = Picamera2(i)
+    cam.configure(cam.create_video_configuration(main={"size": SIZE}))
+    out = StreamingOutput()
+    cam.start_recording(MJPEGEncoder(), FileOutput(out))
+    outputs[f"/cam{i}.mjpg"] = out
+    cams.append(cam)
+
+print(f"Both cameras streaming at http://robot.local:{PORT}/  (Ctrl-C to stop)")
 try:
     Server(("", PORT), Handler).serve_forever()
 except KeyboardInterrupt:
     pass
 finally:
-    picam2.stop_recording()
+    for cam in cams:
+        cam.stop_recording()
