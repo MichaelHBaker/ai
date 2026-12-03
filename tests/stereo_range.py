@@ -7,7 +7,7 @@ Touches no motor GPIO, safe with everything plugged in. Run through the wrapper:
 
     bash tests/run.sh tests/stereo_range.py [threshold]          range (default 0.4)
     bash tests/run.sh tests/stereo_range.py --cal METRES [label]  one-point cal, exits
-    bash tests/run.sh tests/stereo_range.py --fit Z1 D1 Z2 D2    two-point cal (no camera)
+    bash tests/run.sh tests/stereo_range.py --fit Z1 D1 Z2 D2 [Z3 D3 ...]  (no camera)
 
 Model:  Z = F_PX * BASELINE / (d - D0)
   d   = x_left - x_right of the matched box centres (px, 1280-wide frame)
@@ -37,28 +37,44 @@ CAL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stereo_cal.
 CAL_SAMPLES = 30
 
 
+POINTS = None   # [(disparity_px, 1/Z)] sorted by disparity, from the cal file
+
+
 def load_cal():
-    """Return d0 from the cal file, and set F_PX from it if it holds one; None if no cal."""
-    global F_PX
+    """Return d0 from the cal file and set F_PX / POINTS from it; None if no cal."""
+    global F_PX, POINTS
     try:
         with open(CAL_FILE) as f:
             cal = json.load(f)
         F_PX = float(cal.get("f_px", F_PX))
+        pts = cal.get("points") or []
+        POINTS = sorted((d, 1 / z) for z, d in pts) if len(pts) >= 2 else None
         return float(cal["d0"])
     except (OSError, ValueError, KeyError):
         return None
 
 
-def fit(z1, d1, z2, d2):
-    """Two points on d = F*B/Z + D0 -> F and D0. Saved to the cal file."""
-    k = (d1 - d2) / (1 / z1 - 1 / z2)
-    d0 = d1 - k / z1
+def fit(*vals):
+    """Points Z1 D1 Z2 D2 [Z3 D3 ...]. Least-squares d = K/Z + D0 gives F_PX (for bearing)
+    and D0; ranging itself interpolates between the measured points in 1/Z, so each
+    point is hit exactly - the wide lens's barrel distortion makes a single K read long
+    up close (Dec 3 2026: 0.6 in gap instead of 2 in after a 0.44 m hand-off)."""
+    pts = [(vals[i], vals[i + 1]) for i in range(0, len(vals) - 1, 2)]
+    if len(pts) < 2:
+        sys.exit("--fit needs at least two Z D pairs")
+    u = [1 / z for z, _ in pts]
+    d = [dd for _, dd in pts]
+    mu, md = sum(u) / len(u), sum(d) / len(d)
+    k = sum((a - mu) * (b - md) for a, b in zip(u, d)) / sum((a - mu) ** 2 for a in u)
+    d0 = md - k * mu
     f_px = k / BASELINE_M
     with open(CAL_FILE, "w") as f:
         json.dump({"d0": d0, "f_px": f_px, "baseline_m": BASELINE_M,
-                   "points": [[z1, d1], [z2, d2]],
+                   "points": [list(p) for p in pts],
                    "date": time.strftime("%Y-%m-%d %H:%M")}, f, indent=2)
-    print(f"FIT: F_PX={f_px:.1f}  D0={d0:.1f}px  (saved {CAL_FILE})")
+    print(f"FIT: F_PX={f_px:.1f}  D0={d0:.1f}px  over {len(pts)} points (saved {CAL_FILE})")
+    for z, dd in pts:
+        print(f"  {z:.3f} m: d={dd:.1f}px, single-K model says {k / (dd - d0):.3f} m")
 
 
 EDGE_PX = 8   # a box this close to the left/right frame edge is cut off by it
@@ -97,6 +113,14 @@ def match(dets):
 
 
 def distance(d, d0):
+    if POINTS:   # piecewise-linear in 1/Z through the calibration points
+        p = POINTS
+        i = 0
+        while i < len(p) - 2 and d > p[i + 1][0]:
+            i += 1
+        (da, ua), (db, ub) = p[i], p[i + 1]
+        inv = ua + (d - da) * (ub - ua) / (db - da)
+        return 1 / inv if inv > 1e-3 else math.inf
     eff = d - d0
     return F_PX * BASELINE_M / eff if eff > 1 else math.inf
 
@@ -152,7 +176,7 @@ def cal_report(z_true, label):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args and args[0] == "--fit":
-        fit(*map(float, args[1:5]))
+        fit(*map(float, args[1:]))
     elif args and args[0] == "--cal":
         load_cal()      # keep a fitted F_PX; re-fit D0 only
         z = float(args[1])
