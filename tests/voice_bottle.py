@@ -34,6 +34,8 @@ from vosk import KaldiRecognizer, Model, SetLogLevel
 MIC_NAME = "USB PnP Sound Device"
 SPEAKER_NAME = "USB2.0 Device"
 MODEL_DIR = os.path.expanduser("~/models/vosk-model-small-en-us-0.15")
+STOP_WORDS = ("stop", "halt", "freeze")   # any one aborts; Dec 3 2026: a single "stop"
+                                          # was missed once over motor noise
 RATE = 16000
 CHUNK = 4000                     # bytes = 2000 samples = 0.125 s
 PWM_PINS = (12, 13, 18, 19)
@@ -84,13 +86,15 @@ def main():
     if not os.path.isdir(MODEL_DIR):
         sys.exit(f"Vosk model not found at {MODEL_DIR}")
     SetLogLevel(-1)
-    rec = KaldiRecognizer(Model(MODEL_DIR), RATE, '["bottle", "stop", "[unk]"]')
+    grammar = json.dumps(["bottle", *STOP_WORDS, "[unk]"])
+    rec = KaldiRecognizer(Model(MODEL_DIR), RATE, grammar)
     mic = subprocess.Popen(["arecord", "-q", "-D", MIC, "-f", "S16_LE", "-r", str(RATE),
                             "-c", "1", "-t", "raw"], stdout=subprocess.PIPE)
     child = None
     say("ready")
     rec.Reset()
-    print('Listening: say "bottle" to go, "stop" to abort. Ctrl-C to quit.', flush=True)
+    print(f'Listening: say "bottle" to go, any of {STOP_WORDS} to abort. Ctrl-C to quit.',
+          flush=True)
     try:
         while True:
             data = mic.stdout.read(CHUNK)
@@ -100,7 +104,7 @@ def main():
                 words = json.loads(rec.Result()).get("text", "").split()
             else:
                 partial = json.loads(rec.PartialResult()).get("partial", "").split()
-                words = ["stop"] if "stop" in partial else []   # act on "stop" early
+                words = ["stop"] if set(partial) & set(STOP_WORDS) else []  # act early
                 if words:
                     rec.Reset()
             if words:
@@ -113,7 +117,7 @@ def main():
                 say("done")
                 rec.Reset()
 
-            if "stop" in words and child:
+            if set(words) & set(STOP_WORDS) and child:
                 print("STOP by voice", flush=True)
                 stop_child(child)
             elif "bottle" in words and not child:

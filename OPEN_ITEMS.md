@@ -111,6 +111,12 @@ New scripts (all via `bash tests/run.sh ...`; view at http://robot.local:8000/):
 - `roll_to_bottle.py` — roll forward, stop on first bottle sighting (per-wheel balance).
 - `approach_bottle.py FRONT_IN [GAP_IN]` — search, steer, stereo hand-off at 0.45 m,
   encoder finish. Results with `2`: 1.75, 1.75, 1.9 in for a 2 in target.
+- `voice_bottle.py` — say "bottle" → runs `approach_bottle.py 2` (~2 in gap, Dec 3);
+  "stop" / "halt" / "freeze" aborts (motors off, clean exit). Offline Vosk, model at
+  `~/models/vosk-model-small-en-us-0.15` (fetched from the Hugging Face mirror
+  grimso/vosk-models — alphacephei.com stalled; size matched, 41,205,931 bytes);
+  `espeak-ng` for spoken replies. Over motor noise one "stop" was missed once; the
+  battery T-plug stays the real emergency stop.
 
 Lessons:
 - Mecanum drift: left-vs-right encoder balance held the sides within 1 mm but it still
