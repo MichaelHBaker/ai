@@ -1,7 +1,7 @@
 # Open items — work in progress
 
 Read at the start of every session. Update as items close; delete closed items.
-Last updated: 2026-12-02.
+Last updated: 2026-12-03.
 
 ## 1. GPIO pull-downs are lost when a script exits (CLOSED Dec 2 — software fix, risk accepted)
 
@@ -77,11 +77,50 @@ Remaining, in order:
    wheel turn). Left-side A/B swap in software confirmed: forward reads the same sign on all
    four wheels — NEGATIVE raw steps, so `FORWARD_SIGN = -1`. Drive code should reuse that
    pin order and sign.
-3. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
-   `bash tests/run.sh tests/sonar_test.py`.
-4. Install the Hailo software (not started). Hardware re-checked on the new card Dec 2:
-   `lspci` shows the Hailo-10H; `rpicam-hello --list-cameras` shows two imx708_wide
-   (i2c@88000 and i2c@80000). Fan done (see above).
+3. DONE Dec 3: deck screwed down (top deck final); `encoder_rev_test.py` ALL PASS after
+   the close-up (801-805). Camera bar, both cameras, USB speaker and USB mic fitted.
+4. DONE Dec 3: Hailo software. `sudo apt install dkms hailo-h10-all`, reboot;
+   `hailortcli fw-control identify` → HAILO10H, firmware 5.1.1. H10 models are in
+   `/usr/share/hailo-models/*_h10.hef` (yolov8m, yolov11m, yolov8m_pose, yolov5n_seg,
+   resnet_v1_50).
+5. Reconnect sonars (GND → pin 14, TRIG/ECHO per the pin table) and run
+   `bash tests/run.sh tests/sonar_test.py`. Deferred by the owner Dec 3.
+
+## 2a. Vision, audio and first autonomous driving (Dec 3 2026 — working)
+
+Facts to keep:
+- **Camera 0 = robot RIGHT, camera 1 = robot LEFT** (owner confirmed). Both are mounted
+  UPSIDE DOWN on the bar: every script applies `Transform(hflip=1, vflip=1)`.
+- Lens spacing 150 mm (`CAM_BASELINE` in chassis_v3.scad). The speaker front sticks out
+  2 in ahead of the lens plane and is the robot's front-most point.
+- Audio: mic = card 2 (USB PnP Sound Device), speaker = card 3 (USB2.0 Device, also has a
+  capture device). `audio_test.py` defaults match; PASS, slight hiss.
+- Stereo calibration on the Pi in `tests/stereo_cal.json` (not in git): 3 taped points,
+  bottle 1.33 m → 84.0 px, person 2.44 m → 47.5 px, bottle 0.457 m → 239.8 px;
+  fit F_PX 722, D0 2.9 px, all within 1%. Re-create with
+  `bash tests/run.sh tests/stereo_range.py --fit 1.33 84.0 2.44 47.5 0.457 239.8`.
+- Detection range for a clear Pepsi bottle on this rug: confirmed at ~1.7 m, not at 2.4 m.
+
+New scripts (all via `bash tests/run.sh ...`; view at http://robot.local:8000/):
+- `cam_stream.py` — both cameras side by side, no AI.
+- `cam_detect.py` — both cameras + Hailo boxes (yolov8m_h10); reusable `run()`.
+- `stereo_range.py` — distance + bearing of objects seen by both cameras; `--fit` / `--cal`.
+- `roll_to_bottle.py` — roll forward, stop on first bottle sighting (per-wheel balance).
+- `approach_bottle.py FRONT_IN [GAP_IN]` — search, steer, stereo hand-off at 0.45 m,
+  encoder finish. Results with `2`: 1.75, 1.75, 1.9 in for a 2 in target.
+
+Lessons:
+- Mecanum drift: left-vs-right encoder balance held the sides within 1 mm but it still
+  crabbed right (front/rear mismatch on a side = sideways slide). Per-wheel balance
+  against the four-wheel mean fixed it (~0.5 in over 1 m).
+- Ranging while moving: tag each range with the encoder travel at frame CAPTURE time
+  (~23 mm correction at 0.25 duty). Plus `STOP_TRIM_M = 0.025` empirical; re-tune if
+  speed, floor or wheels change.
+- Boxes cut off by the frame edge give nonsense disparity — skipped.
+- The datasheet focal length (546 px) was wrong; always calibrate against taped distances.
+
+Next options (owner's choice): pose (`yolov8m_pose_h10`, follow-me), voice
+("what do you see?" spoken back with distances), sonars.
 
 ## 3. Claude memory on the owner's PC blocks `git fetch` (OPEN — owner action)
 
