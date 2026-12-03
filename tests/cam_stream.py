@@ -7,8 +7,8 @@ Touches no motor GPIO, safe with everything plugged in. Run through the wrapper:
 
 Then open  http://robot.local:8000/  (Ctrl-C on the Pi to stop).
 Each camera also has its own stream: /cam0.mjpg and /cam1.mjpg.
-Camera 0 / 1 = order as listed by rpicam-hello --list-cameras; the page labels them so
-you can tell which is left and which is right (cover one lens to check).
+Camera 0 = robot RIGHT, camera 1 = robot LEFT (confirmed by the owner Dec 3 2026).
+Both are mounted upside down; the 180 rotation below corrects it.
 """
 import io
 import socketserver
@@ -27,8 +27,8 @@ SIZE = (960, 540)      # per camera; two streams at once, keep it modest
 PAGE = b"""<html><head><title>robot cams</title></head>
 <body style="margin:0;background:#111;color:#ccc;font-family:sans-serif">
 <div style="display:flex;gap:4px">
-  <div style="flex:1"><div>cam 0</div><img src="/cam0.mjpg" style="width:100%"/></div>
-  <div style="flex:1"><div>cam 1</div><img src="/cam1.mjpg" style="width:100%"/></div>
+  <div style="flex:1"><div>cam 1 - LEFT</div><img src="/cam1.mjpg" style="width:100%"/></div>
+  <div style="flex:1"><div>cam 0 - RIGHT</div><img src="/cam0.mjpg" style="width:100%"/></div>
 </div>
 </body></html>"""
 
