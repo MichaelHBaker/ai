@@ -28,8 +28,8 @@ from picamera2.devices import Hailo
 from picamera2.encoders import MJPEGEncoder
 from picamera2.outputs import FileOutput
 
-MODEL = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/hailo-models/yolov8m_h10.hef"
-THRESH = float(sys.argv[2]) if len(sys.argv) > 2 else 0.5
+DEFAULT_MODEL = "/usr/share/hailo-models/yolov8m_h10.hef"
+THRESH = 0.5         # set by run()
 PORT = 8000
 SIZE = (1280, 720)   # main must be >= the 640x640 lores (model input) in both dimensions
 
@@ -130,46 +130,63 @@ def make_drawer(idx):
     return draw
 
 
-def infer_loop(hailo, cams, stop):
-    last_print = 0
+def print_summary(dets):
+    summary = {("R", "L")[i]: sorted(d[0] for d in dets[i]) for i in (0, 1)}
+    print(f"L {summary['L']}  |  R {summary['R']}", flush=True)
+
+
+def infer_loop(hailo, cams, stop, report, period):
+    last = 0
     while not stop.is_set():
         for idx, cam in enumerate(cams):
             frame = cam.capture_array("lores")
             detections[idx] = extract(hailo.run(frame), *SIZE)
-        if time.time() - last_print > 2:
-            last_print = time.time()
-            summary = {("R", "L")[i]: sorted(d[0] for d in detections[i]) for i in (0, 1)}
-            print(f"L {summary['L']}  |  R {summary['R']}", flush=True)
+        if time.time() - last > period:
+            last = time.time()
+            report(detections)
 
 
-with Hailo(MODEL) as hailo:
-    model_h, model_w, _ = hailo.get_input_shape()
-    print(f"Model {MODEL}: input {model_w}x{model_h}, threshold {THRESH}")
-    cams = []
-    for i in (0, 1):
-        cam = Picamera2(i)
-        cfg = cam.create_video_configuration(
-            main={"size": SIZE, "format": "XRGB8888"},
-            lores={"size": (model_w, model_h), "format": "RGB888"},
-            transform=Transform(hflip=1, vflip=1),
-            controls={"FrameRate": 30})
-        cam.configure(cfg)
-        cam.pre_callback = make_drawer(i)
-        out = StreamingOutput()
-        cam.start_recording(MJPEGEncoder(), FileOutput(out))
-        outputs[f"/cam{i}.mjpg"] = out
-        cams.append(cam)
+def run(model=DEFAULT_MODEL, thresh=0.5, report=print_summary, period=2.0):
+    """Stream both cameras with detection. report(detections) is called every `period` s
+    from the inference thread; detections = {0: right cam list, 1: left cam list}.
+    It may rewrite labels in place (they are drawn on the stream). Returns on Ctrl-C or
+    when report calls _thread.interrupt_main()."""
+    global THRESH
+    THRESH = thresh
+    with Hailo(model) as hailo:
+        model_h, model_w, _ = hailo.get_input_shape()
+        print(f"Model {model}: input {model_w}x{model_h}, threshold {thresh}")
+        cams = []
+        for i in (0, 1):
+            cam = Picamera2(i)
+            cfg = cam.create_video_configuration(
+                main={"size": SIZE, "format": "XRGB8888"},
+                lores={"size": (model_w, model_h), "format": "RGB888"},
+                transform=Transform(hflip=1, vflip=1),
+                controls={"FrameRate": 30})
+            cam.configure(cfg)
+            cam.pre_callback = make_drawer(i)
+            out = StreamingOutput()
+            cam.start_recording(MJPEGEncoder(), FileOutput(out))
+            outputs[f"/cam{i}.mjpg"] = out
+            cams.append(cam)
 
-    stop = threading.Event()
-    worker = threading.Thread(target=infer_loop, args=(hailo, cams, stop), daemon=True)
-    worker.start()
-    print(f"Streaming with detection at http://robot.local:{PORT}/  (Ctrl-C to stop)")
-    try:
-        Server(("", PORT), Handler).serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        stop.set()
-        worker.join(timeout=2)
-        for cam in cams:
-            cam.stop_recording()
+        stop = threading.Event()
+        worker = threading.Thread(target=infer_loop, args=(hailo, cams, stop, report, period),
+                                  daemon=True)
+        worker.start()
+        print(f"Streaming with detection at http://robot.local:{PORT}/  (Ctrl-C to stop)")
+        try:
+            Server(("", PORT), Handler).serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            worker.join(timeout=2)
+            for cam in cams:
+                cam.stop_recording()
+
+
+if __name__ == "__main__":
+    run(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_MODEL,
+        float(sys.argv[2]) if len(sys.argv) > 2 else 0.5)
