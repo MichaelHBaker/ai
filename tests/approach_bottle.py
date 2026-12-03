@@ -60,7 +60,12 @@ GAP_M = (float(sys.argv[2]) if len(sys.argv) > 2 else 2.0) * IN
 DUTY = float(sys.argv[3]) if len(sys.argv) > 3 else 0.25
 if not 0 < DUTY <= 0.4:
     sys.exit("duty must be in (0, 0.4] for this test")
-STOP_AT_M = GAP_M + FRONT_M         # wanted lens-plane-to-bottle distance
+# Empirical end trim, Dec 3 2026: with the capture-time correction (23 mm) the robot still
+# stopped 1 in short of a 2 in target (old code: 1.4 and 1.75 in short). The leftover is
+# frame age before capture_array returns (~1 frame + ISP) plus blind-leg encoder
+# over-travel on carpet; one constant covers both. Re-tune if speed, floor or wheels change.
+STOP_TRIM_M = 0.025
+STOP_AT_M = GAP_M + FRONT_M + STOP_TRIM_M   # lens-plane-to-bottle distance to stop at
 
 THRESH = 0.4
 CONFIRM = 3
