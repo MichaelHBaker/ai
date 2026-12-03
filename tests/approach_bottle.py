@@ -14,6 +14,10 @@ Phases:
   SEARCH  roll straight (per-wheel encoder balance) until a bottle is seen CONFIRM rounds
   TRACK   steer toward the bottle's bearing (left/right duty split), stereo-range it
           every round; hand off when the median of the last 3 ranges <= HANDOFF_M.
+          Each range is tagged with the encoder travel at its frame's CAPTURE time and
+          the distance driven since is subtracted: without this the hand-off range was
+          ~0.12 s old and the robot stopped ~1.4 in short (Dec 3 2026: 0.6 in gap for a
+          2 in target, while stereo itself read 0.45 m at a taped 0.457 m).
           Why hand off: at a few cm the bottle leaves both cameras' view (the lenses are
           75 mm either side of centre) and the detector cannot range it.
   BLIND   drive straight the remaining distance on the encoders, minus the measured
@@ -23,6 +27,8 @@ Ctrl-C / error -> motors off (and run.sh pulls the PWM pins down after).
 Camera 0 = robot RIGHT, camera 1 = robot LEFT; bearing + = robot right.
 """
 import _thread
+import bisect
+import collections
 import math
 import statistics
 import sys
@@ -91,6 +97,17 @@ lock = threading.Lock()
 st = {"phase": "IDLE", "done": False, "turn": 0.0, "t0": None, "last_report": time.time(),
       "streak": 0, "last_seen": None, "ranges": [], "blind_base": None, "blind_target": 0.0,
       "handoff_range": None, "log_t": 0.0}
+history = collections.deque(maxlen=250)   # (time, mean travel m), 50 Hz from drive()
+
+
+def travel_at(t):
+    """Mean wheel travel at time t, from the drive-loop history (nearest sample)."""
+    h = list(history)
+    if not h:
+        return mean_travel()
+    i = bisect.bisect_left([x[0] for x in h], t)
+    i = min(i, len(h) - 1)
+    return h[i][1]
 
 
 def metres(c):
@@ -125,6 +142,7 @@ def drive():
     SEARCH/BLIND: balance every wheel against the four-wheel mean (dead straight)."""
     while not st["done"]:
         phase = st["phase"]
+        history.append((time.time(), mean_travel()))
         if phase in ("SEARCH", "TRACK", "BLIND"):
             base = st["blind_base"] if phase == "BLIND" else {n: 0 for n in counts}
             c = {n: counts[n] - base[n] for n in counts}
@@ -200,22 +218,28 @@ def report(dets):
     bearing, rng = seen
     st["turn"] = max(-TURN_MAX, min(TURN_MAX, KT * bearing))
     if rng is not None:
-        st["ranges"] = (st["ranges"] + [rng])[-3:]
+        t_cap = (cam_detect.capture_t[0] + cam_detect.capture_t[1]) / 2
+        st["ranges"] = (st["ranges"] + [(rng, travel_at(t_cap))])[-3:]
     if now - st["log_t"] > 0.3:
         st["log_t"] = now
         rtxt = f"{rng:.2f} m" if rng is not None else "  -   "
         print(f"  bearing {bearing:+5.1f} deg  range {rtxt}  turn {st['turn']:+.3f}",
               flush=True)
-    if len(st["ranges"]) == 3 and statistics.median(st["ranges"]) <= HANDOFF_M:
-        r = statistics.median(st["ranges"])
+    if len(st["ranges"]) == 3:
+        now_travel = mean_travel()
+        fresh = [r - (now_travel - tr) for r, tr in st["ranges"]]   # range as of now
+        r = statistics.median(fresh)
+        if r > HANDOFF_M:
+            return
+        lag = statistics.median([x[0] for x in st["ranges"]]) - r
         with lock:
             st["blind_base"] = dict(counts)
             st["blind_target"] = max(0.0, r - STOP_AT_M)
             st["handoff_range"] = r
             st["turn"] = 0.0
             st["phase"] = "BLIND"
-        print(f"BLIND: hand-off at {r:.3f} m, driving {st['blind_target']:.3f} m more "
-              f"on encoders", flush=True)
+        print(f"BLIND: hand-off at {r:.3f} m (motion since capture: {lag * 1000:.0f} mm), "
+              f"driving {st['blind_target']:.3f} m more on encoders", flush=True)
 
 
 d0 = stereo_range.load_cal()

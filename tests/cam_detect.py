@@ -67,6 +67,7 @@ class StreamingOutput(io.BufferedIOBase):
 
 outputs = {}                      # "/cam0.mjpg" -> StreamingOutput
 detections = {0: [], 1: []}       # cam index -> [(label, score, (x0, y0, x1, y1)), ...]
+capture_t = {0: 0.0, 1: 0.0}      # cam index -> time.time() when its last frame was grabbed
 
 
 class Handler(server.BaseHTTPRequestHandler):
@@ -140,6 +141,7 @@ def infer_loop(hailo, cams, stop, report, period):
     while not stop.is_set():
         for idx, cam in enumerate(cams):
             frame = cam.capture_array("lores")
+            capture_t[idx] = time.time()
             detections[idx] = extract(hailo.run(frame), *SIZE)
         if time.time() - last > period:
             last = time.time()
