@@ -128,8 +128,25 @@ Lessons:
 - Boxes cut off by the frame edge give nonsense disparity — skipped.
 - The datasheet focal length (546 px) was wrong; always calibrate against taped distances.
 
-Next options (owner's choice): pose (`yolov8m_pose_h10`, follow-me), voice
-("what do you see?" spoken back with distances), sonars.
+## 2b. Recognise people, then take commands from them (IN PROGRESS — owner's goal)
+
+Plan: (1) Hailo finds "person" — done; (2) face recognition on the CPU (OpenCV YuNet +
+SFace) — `tests/faces.py` written Dec 3, NOT yet run; (3) voice commands accepted only
+while an enrolled face is in view; (4) later, Gemma on the Pi CPU for free-form commands
+(Gemma 4 is not supported on the Hailo-10H as of Dec 2026; reviews found the Pi 5 CPU
+often faster than the 10H for LLMs anyway).
+- DECISION Dec 3 (owner): people get down to camera level. The cameras sit ~4 in off the
+  floor; a standing adult's face is out of frame until ~90 in away (seen at 40 in: shins).
+- Face data is biometric: `~/faces` on the Pi only (mode 700), never in git; enroll only
+  people who agree.
+- NEXT STEP: download the models on the Pi, then check OpenCV >= 4.8:
+      mkdir -p ~/models/face && cd ~/models/face && wget https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx && wget https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx && ls -l
+      ~/ai/.venv/bin/python -c "import cv2; print(cv2.__version__)"
+  (expect ~230 KB and ~37 MB; a few hundred bytes = failed download). Then
+  `bash tests/run.sh tests/faces.py enroll michael`, then `... faces.py watch`.
+
+Other options later: pose (`yolov8m_pose_h10`, follow-me), "what do you see?" spoken back
+with distances, sonars.
 
 ## 3. Claude memory on the owner's PC blocks `git fetch` (OPEN — owner action)
 
