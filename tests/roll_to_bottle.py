@@ -13,6 +13,12 @@ Stops on the FIRST of:
   - MAX_S seconds
   - the inference thread going quiet for WATCHDOG_S (watchdog thread)
   - Ctrl-C / any error (motors off in finally; run.sh then pulls the pins down)
+
+Straight-line correction: a 50 Hz loop compares total left vs right encoder counts since
+the start and trims the duty (left down / right up, or the reverse) by KP per count of
+difference, capped at TRIM_MAX. Holding the cumulative difference at zero keeps the
+heading straight. Before this, Dec 3 2026: the left wheels ran ~4% ahead (l_f 2663 vs
+r_f 2545 over 1.04 m) and the robot veered right.
 The live stream with boxes stays at http://robot.local:8000/ while it runs.
 """
 import _thread
@@ -44,11 +50,15 @@ CONFIRM = 3          # consecutive rounds with a bottle before stopping
 MIN_RANGE_M = 0.5    # stereo obstacle stop
 MAX_S = 20
 WATCHDOG_S = 0.5
+KP = 0.001           # duty per count of (left - right) per-wheel difference
+TRIM_MAX = 0.08      # max duty trim each way
+LEFT = ("mtr_l_f", "mtr_l_b")
+RIGHT = ("mtr_r_f", "mtr_r_b")
 
 if not 0 < DUTY <= 0.5:
     sys.exit("duty must be in (0, 0.5] for this test")
 
-pwms, counts = [], {}
+pwms, counts, pwm_by = [], {}, {}
 dirs, encs = [], []
 for name, p in MOTORS.items():
     d = DigitalOutputDevice(p["dir"], initial_value=bool(p["forward_dir"]))
@@ -61,11 +71,33 @@ for name, p in MOTORS.items():
     enc.when_activated = tick
     dirs.append(d)
     pwms.append(pwm)
+    pwm_by[name] = pwm
     encs.append(enc)
 
 stop_lock = threading.Lock()
 state = {"moving": False, "done": False, "why": None, "t0": None,
-         "last_report": time.time(), "streak": 0}
+         "last_report": time.time(), "streak": 0, "max_err": 0.0, "trim": 0.0}
+
+
+def side_error():
+    """Per-wheel average count difference, left minus right (+ = left ahead)."""
+    return (sum(counts[n] for n in LEFT) - sum(counts[n] for n in RIGHT)) / 2
+
+
+def balance():
+    while not state["done"]:
+        if state["moving"]:
+            e = side_error()
+            trim = max(-TRIM_MAX, min(TRIM_MAX, KP * e))
+            with stop_lock:
+                if state["moving"]:
+                    for n in LEFT:
+                        pwm_by[n].value = DUTY - trim
+                    for n in RIGHT:
+                        pwm_by[n].value = DUTY + trim
+            state["trim"] = trim
+            state["max_err"] = max(state["max_err"], abs(e))
+        time.sleep(0.02)
 
 
 def travelled_m():
@@ -131,6 +163,7 @@ def watchdog():
 
 d0 = stereo_range.load_cal() or 0.0
 threading.Thread(target=watchdog, daemon=True).start()
+threading.Thread(target=balance, daemon=True).start()
 print("Starting cameras + Hailo; the robot moves as soon as detection is running.")
 try:
     cam_detect.run(thresh=THRESH, report=report, period=0)
@@ -140,3 +173,7 @@ finally:
     for dev in pwms + dirs + encs:
         dev.close()
     print(f"Motors off. Encoders: {counts}", flush=True)
+    mm = lambda c: c / COUNTS_PER_REV * WHEEL_CIRC_M * 1000
+    print(f"Left-right difference: final {side_error():+.0f} counts "
+          f"({mm(side_error()):+.0f} mm), worst while driving {state['max_err']:.0f} counts "
+          f"({mm(state['max_err']):.0f} mm), last trim {state['trim']:+.3f}", flush=True)
