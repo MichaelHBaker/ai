@@ -6,16 +6,18 @@ http://robot.local:8000/ and prints them on the console.
 Touches no motor GPIO, safe with everything plugged in. Run through the wrapper:
 
     bash tests/run.sh tests/stereo_range.py [threshold]          range (default 0.4)
-    bash tests/run.sh tests/stereo_range.py --cal METRES [label]  calibrate, then exits
-
-Calibrate once: put ONE object (default: any label) on the robot's centre line at a
-tape-measured distance (lens plane to object), run --cal with that distance. It averages
-the disparity and saves the offset to tests/stereo_cal.json (on the Pi, not in git).
+    bash tests/run.sh tests/stereo_range.py --cal METRES [label]  one-point cal, exits
+    bash tests/run.sh tests/stereo_range.py --fit Z1 D1 Z2 D2    two-point cal (no camera)
 
 Model:  Z = F_PX * BASELINE / (d - D0)
   d   = x_left - x_right of the matched box centres (px, 1280-wide frame)
-  D0  = disparity of an object at infinity: the cameras are not exactly parallel, so a
-        far wall still shows a few tens of px. Measured by --cal.
+  D0  = disparity of an object at infinity (0 if the cameras were perfectly parallel)
+  F_PX = effective focal length in px. The datasheet value (546) proved wrong, so both
+        F_PX and D0 are fitted from two tape-measured distances with --fit and saved to
+        tests/stereo_cal.json (on the Pi, not in git). --cal re-fits D0 only.
+
+Dec 3 2026 fit: bottle 1.33 m -> d 84.0 px, person 2.44 m -> d 47.5 px
+  => F_PX ~711, D0 ~3.8 px (cameras nearly parallel).
 Camera 0 = robot RIGHT, camera 1 = robot LEFT.
 """
 import _thread
@@ -28,19 +30,35 @@ import time
 
 import cam_detect
 
-F_PX = 546.0        # imx708 wide: 2.75 mm / 1.4 um = 1964 px at 4608 wide -> x 1280/4608
+F_PX = 546.0        # datasheet guess (2.75 mm / 1.4 um, x 1280/4608); replaced by stereo_cal.json
 BASELINE_M = 0.150  # CAM_BASELINE = 150 in hardware/phase_1/chassis_v3.scad (cams at +-75)
 W = cam_detect.SIZE[0]
 CAL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stereo_cal.json")
 CAL_SAMPLES = 30
 
 
-def load_d0():
+def load_cal():
+    """Return d0 from the cal file, and set F_PX from it if it holds one; None if no cal."""
+    global F_PX
     try:
         with open(CAL_FILE) as f:
-            return float(json.load(f)["d0"])
+            cal = json.load(f)
+        F_PX = float(cal.get("f_px", F_PX))
+        return float(cal["d0"])
     except (OSError, ValueError, KeyError):
         return None
+
+
+def fit(z1, d1, z2, d2):
+    """Two points on d = F*B/Z + D0 -> F and D0. Saved to the cal file."""
+    k = (d1 - d2) / (1 / z1 - 1 / z2)
+    d0 = d1 - k / z1
+    f_px = k / BASELINE_M
+    with open(CAL_FILE, "w") as f:
+        json.dump({"d0": d0, "f_px": f_px, "baseline_m": BASELINE_M,
+                   "points": [[z1, d1], [z2, d2]],
+                   "date": time.strftime("%Y-%m-%d %H:%M")}, f, indent=2)
+    print(f"FIT: F_PX={f_px:.1f}  D0={d0:.1f}px  (saved {CAL_FILE})")
 
 
 EDGE_PX = 8   # a box this close to the left/right frame edge is cut off by it
@@ -133,17 +151,20 @@ def cal_report(z_true, label):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if args and args[0] == "--cal":
+    if args and args[0] == "--fit":
+        fit(*map(float, args[1:5]))
+    elif args and args[0] == "--cal":
+        load_cal()      # keep a fitted F_PX; re-fit D0 only
         z = float(args[1])
         label = args[2] if len(args) > 2 else None
         print(f"Calibrating at {z} m on {label or 'any single object'}...")
         cam_detect.run(thresh=0.4, report=cal_report(z, label), period=0.2)
     else:
-        d0 = load_d0()
+        d0 = load_cal()
         if d0 is None:
             print("No calibration yet - ranging with D0=0 (will read short). Run --cal first.")
             d0 = 0.0
         else:
-            print(f"Calibration D0={d0:.1f}px from {CAL_FILE}")
+            print(f"Calibration F_PX={F_PX:.1f} D0={d0:.1f}px from {CAL_FILE}")
         cam_detect.run(thresh=float(args[0]) if args else 0.4,
                        report=range_report(d0), period=1.0)
