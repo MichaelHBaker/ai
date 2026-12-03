@@ -43,16 +43,28 @@ def load_d0():
         return None
 
 
+EDGE_PX = 8   # a box this close to the left/right frame edge is cut off by it
+
+
+def clipped(box):
+    """True if the object runs off the left or right edge: its box centre then sits in a
+    different place on the object in each camera, so the disparity is meaningless (seen
+    Dec 3 2026: a bed beside the robot ranged at 5 m)."""
+    return box[0] <= EDGE_PX or box[2] >= W - EDGE_PX
+
+
 def match(dets):
     """Pair left/right detections with the same label and a similar vertical centre.
     Returns [(label, left_index, right_index, disparity_px, mean_x)]."""
     left, right = dets[1], dets[0]
     used, pairs = set(), []
     for li, (lab, _, (x0, y0, x1, y1)) in enumerate(left):
+        if clipped((x0, y0, x1, y1)):
+            continue
         lx, ly, lh = (x0 + x1) / 2, (y0 + y1) / 2, y1 - y0
         best = None
         for ri, (rlab, _, (a0, b0, a1, b1)) in enumerate(right):
-            if rlab != lab or ri in used:
+            if rlab != lab or ri in used or clipped((a0, b0, a1, b1)):
                 continue
             rx, ry = (a0 + a1) / 2, (b0 + b1) / 2
             dy = abs(ly - ry)
