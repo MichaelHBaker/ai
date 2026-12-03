@@ -30,6 +30,7 @@ import _thread
 import bisect
 import collections
 import math
+import signal
 import statistics
 import sys
 import threading
@@ -250,6 +251,21 @@ def report(dets):
 d0 = stereo_range.load_cal()
 if d0 is None:
     sys.exit("no stereo calibration - run stereo_range.py --fit first")
+def on_sigint(signum, frame):
+    """External stop: motors off and mark done BEFORE detection shuts down, so the
+    watchdog never mistakes the shutdown for a stall. No lock here (the main thread
+    could be holding it); setting flags and zeroing duty is safe without it."""
+    all_off()
+    if not st["done"]:
+        st["done"] = True
+        st["phase"] = "STOPPED"
+        st["stop_counts"] = dict(counts)
+        print(f"\nSTOP: external (Ctrl-C / voice)  (total travel {mean_travel():.3f} m)",
+              flush=True)
+    raise KeyboardInterrupt
+
+
+signal.signal(signal.SIGINT, on_sigint)
 threading.Thread(target=drive, daemon=True).start()
 threading.Thread(target=watchdog, daemon=True).start()
 print(f"Starting cameras + Hailo (F_PX={stereo_range.F_PX:.0f}, D0={d0:.1f}); the robot "
@@ -257,8 +273,21 @@ print(f"Starting cameras + Hailo (F_PX={stereo_range.F_PX:.0f}, D0={d0:.1f}); th
 try:
     cam_detect.run(thresh=THRESH, report=report, period=0)
 finally:
-    all_off()
-    time.sleep(0.5)                       # let it coast, then measure the coast
+    # Mark done FIRST so the drive/watchdog threads go quiet. Otherwise an external stop
+    # (Ctrl-C, or "stop" from voice_bottle.py) shuts detection down, the watchdog sees it
+    # stall, calls stop() -> interrupt_main(), and that second KeyboardInterrupt lands in
+    # the coast sleep below and skips closing the devices (seen Dec 3 2026).
+    with lock:
+        all_off()
+        if not st["done"]:
+            st["done"] = True
+            st["stop_counts"] = dict(counts)
+            print(f"\nSTOP: external (Ctrl-C / voice)  (total travel {mean_travel():.3f} m)",
+                  flush=True)
+    try:
+        time.sleep(0.5)                   # let it coast, then measure the coast
+    except KeyboardInterrupt:
+        pass
     sc = st.get("stop_counts")
     if sc:
         coast = metres(sum(counts[n] - sc[n] for n in counts) / 4)
