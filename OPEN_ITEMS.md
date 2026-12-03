@@ -93,8 +93,11 @@ Facts to keep:
   UPSIDE DOWN on the bar: every script applies `Transform(hflip=1, vflip=1)`.
 - Lens spacing 150 mm (`CAM_BASELINE` in chassis_v3.scad). The speaker front sticks out
   2 in ahead of the lens plane and is the robot's front-most point.
-- Audio: mic = card 2 (USB PnP Sound Device), speaker = card 3 (USB2.0 Device, also has a
-  capture device). `audio_test.py` defaults match; PASS, slight hiss.
+- Audio: mic = "USB PnP Sound Device", speaker = "USB2.0 Device" (also lists a capture
+  device). Card NUMBERS change when a USB device re-enumerates (speaker went 3 → 2 after a
+  power-cycle), so `voice_bottle.py` finds them by name; `audio_test.py` still takes
+  numbers. Audio test PASS, slight hiss. The speaker has its own battery and a PC-mode
+  button: if it vanishes from `aplay -l`, it is off or flat.
 - Stereo calibration on the Pi in `tests/stereo_cal.json` (not in git): 3 taped points,
   bottle 1.33 m → 84.0 px, person 2.44 m → 47.5 px, bottle 0.457 m → 239.8 px;
   fit F_PX 722, D0 2.9 px, all within 1%. Re-create with

@@ -4,7 +4,7 @@
 DRIVES ALL FOUR MOTORS (through approach_bottle.py). Floor, clear path, hand near the
 battery T-plug. Run through the wrapper:
 
-    bash tests/run.sh tests/voice_bottle.py [mic_device]      (default plughw:2,0)
+    bash tests/run.sh tests/voice_bottle.py
 
 Offline speech recognition with Vosk, restricted to the words "bottle" and "stop", so it
 is fast and ignores everything else. Needs (once, on the Pi):
@@ -16,10 +16,14 @@ Each "bottle" starts `approach_bottle.py 2` as a child process. "stop" (or Ctrl-
 it SIGINT -> its finally turns the motors off. This parent never touches gpiozero, so it
 can and does pull PWM pins 12/13/18/19 down after every child exits (gpiozero leaves them
 floating), the same job run.sh does at the very end.
-Mic = card 2, speaker = card 3 (see OPEN_ITEMS.md 2a).
+Mic and speaker are found by NAME, not card number: the numbers change when a USB device
+re-enumerates (Dec 3 2026: power-cycling the speaker moved it from card 3 to card 2).
+  mic     = "USB PnP Sound Device"  (arecord -l)
+  speaker = "USB2.0 Device"         (aplay -l; it also lists a capture device - not used)
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -27,14 +31,27 @@ import sys
 
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
-MIC = sys.argv[1] if len(sys.argv) > 1 else "plughw:2,0"
-SPEAKER = "plughw:3,0"
+MIC_NAME = "USB PnP Sound Device"
+SPEAKER_NAME = "USB2.0 Device"
 MODEL_DIR = os.path.expanduser("~/models/vosk-model-small-en-us-0.15")
 RATE = 16000
 CHUNK = 4000                     # bytes = 2000 samples = 0.125 s
 PWM_PINS = (12, 13, 18, 19)
 HERE = os.path.dirname(os.path.abspath(__file__))
 APPROACH = [sys.executable, os.path.join(HERE, "approach_bottle.py"), "2"]
+
+
+def find_card(tool, name):
+    """ALSA device string for the card whose [description] matches name, else None."""
+    out = subprocess.run([tool, "-l"], capture_output=True, text=True).stdout
+    for m in re.finditer(r"^card (\d+): \S+ \[(.*?)\]", out, re.M):
+        if m.group(2) == name:
+            return f"plughw:{m.group(1)},0"
+    return None
+
+
+MIC = find_card("arecord", MIC_NAME)
+SPEAKER = find_card("aplay", SPEAKER_NAME)
 
 
 def pull_down():
@@ -44,7 +61,7 @@ def pull_down():
 
 def say(text):
     print(f"[say] {text}", flush=True)
-    if shutil.which("espeak-ng"):
+    if SPEAKER and shutil.which("espeak-ng"):
         subprocess.run(f'espeak-ng --stdout "{text}" | aplay -q -D {SPEAKER}',
                        shell=True, check=False)
 
@@ -60,6 +77,10 @@ def stop_child(child):
 
 
 def main():
+    print(f"mic: {MIC or 'NOT FOUND'} ({MIC_NAME})   speaker: {SPEAKER or 'NOT FOUND'} "
+          f"({SPEAKER_NAME})", flush=True)
+    if MIC is None:
+        sys.exit("microphone not found - check `arecord -l`")
     if not os.path.isdir(MODEL_DIR):
         sys.exit(f"Vosk model not found at {MODEL_DIR}")
     SetLogLevel(-1)
