@@ -16,6 +16,7 @@ import sys
 from http import server
 from threading import Condition
 
+from libcamera import Transform
 from picamera2 import Picamera2
 from picamera2.encoders import MJPEGEncoder
 from picamera2.outputs import FileOutput
@@ -88,7 +89,9 @@ class Server(socketserver.ThreadingMixIn, server.HTTPServer):
 cams = []
 for i in (0, 1):
     cam = Picamera2(i)
-    cam.configure(cam.create_video_configuration(main={"size": SIZE}))
+    # Both cameras are mounted upside down on the camera bar: rotate 180 in the ISP.
+    cam.configure(cam.create_video_configuration(main={"size": SIZE},
+                                                 transform=Transform(hflip=1, vflip=1)))
     out = StreamingOutput()
     cam.start_recording(MJPEGEncoder(), FileOutput(out))
     outputs[f"/cam{i}.mjpg"] = out
