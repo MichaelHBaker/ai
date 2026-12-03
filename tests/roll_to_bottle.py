@@ -14,11 +14,13 @@ Stops on the FIRST of:
   - the inference thread going quiet for WATCHDOG_S (watchdog thread)
   - Ctrl-C / any error (motors off in finally; run.sh then pulls the pins down)
 
-Straight-line correction: a 50 Hz loop compares total left vs right encoder counts since
-the start and trims the duty (left down / right up, or the reverse) by KP per count of
-difference, capped at TRIM_MAX. Holding the cumulative difference at zero keeps the
-heading straight. Before this, Dec 3 2026: the left wheels ran ~4% ahead (l_f 2663 vs
-r_f 2545 over 1.04 m) and the robot veered right.
+Straight-line correction: a 50 Hz loop compares EACH wheel's count since the start with
+the mean of all four and trims that wheel's duty by KP per count it is ahead (or behind),
+capped at TRIM_MAX. Equal wheel distances = no turn AND no sideways crab.
+History, Dec 3 2026: no correction -> left side ~4% ahead, veered right. Left-vs-right
+balance only -> sides held within 1 mm but it still went right: left front ran 5% ahead
+of left rear (2167 vs 2057), and on mecanum a front/rear mismatch is a sideways slide,
+not a turn. Hence per-wheel balance.
 The live stream with boxes stays at http://robot.local:8000/ while it runs.
 """
 import _thread
@@ -50,8 +52,8 @@ CONFIRM = 3          # consecutive rounds with a bottle before stopping
 MIN_RANGE_M = 0.5    # stereo obstacle stop
 MAX_S = 20
 WATCHDOG_S = 0.5
-KP = 0.001           # duty per count of (left - right) per-wheel difference
-TRIM_MAX = 0.08      # max duty trim each way
+KP = 0.001           # duty per count a wheel is ahead of the four-wheel mean
+TRIM_MAX = 0.08      # max duty trim each way, per wheel
 LEFT = ("mtr_l_f", "mtr_l_b")
 RIGHT = ("mtr_r_f", "mtr_r_b")
 
@@ -76,7 +78,7 @@ for name, p in MOTORS.items():
 
 stop_lock = threading.Lock()
 state = {"moving": False, "done": False, "why": None, "t0": None,
-         "last_report": time.time(), "streak": 0, "max_err": 0.0, "trim": 0.0}
+         "last_report": time.time(), "streak": 0, "max_err": 0.0, "trims": {}}
 
 
 def side_error():
@@ -84,19 +86,23 @@ def side_error():
     return (sum(counts[n] for n in LEFT) - sum(counts[n] for n in RIGHT)) / 2
 
 
+def wheel_errors():
+    """Counts each wheel is ahead (+) or behind (-) the four-wheel mean."""
+    mean = sum(counts.values()) / len(counts)
+    return {n: c - mean for n, c in counts.items()}
+
+
 def balance():
     while not state["done"]:
         if state["moving"]:
-            e = side_error()
-            trim = max(-TRIM_MAX, min(TRIM_MAX, KP * e))
+            errs = wheel_errors()
+            trims = {n: max(-TRIM_MAX, min(TRIM_MAX, KP * e)) for n, e in errs.items()}
             with stop_lock:
                 if state["moving"]:
-                    for n in LEFT:
-                        pwm_by[n].value = DUTY - trim
-                    for n in RIGHT:
-                        pwm_by[n].value = DUTY + trim
-            state["trim"] = trim
-            state["max_err"] = max(state["max_err"], abs(e))
+                    for n, t in trims.items():
+                        pwm_by[n].value = DUTY - t
+            state["trims"] = trims
+            state["max_err"] = max(state["max_err"], max(abs(e) for e in errs.values()))
         time.sleep(0.02)
 
 
@@ -174,6 +180,10 @@ finally:
         dev.close()
     print(f"Motors off. Encoders: {counts}", flush=True)
     mm = lambda c: c / COUNTS_PER_REV * WHEEL_CIRC_M * 1000
-    print(f"Left-right difference: final {side_error():+.0f} counts "
-          f"({mm(side_error()):+.0f} mm), worst while driving {state['max_err']:.0f} counts "
-          f"({mm(state['max_err']):.0f} mm), last trim {state['trim']:+.3f}", flush=True)
+    errs = wheel_errors()
+    print("Wheel vs mean at stop: " + ", ".join(
+        f"{n[4:]} {e:+.0f} ({mm(e):+.0f} mm)" for n, e in errs.items()), flush=True)
+    print(f"Worst wheel error while driving: {state['max_err']:.0f} counts "
+          f"({mm(state['max_err']):.0f} mm). Left-right {side_error():+.0f} counts.", flush=True)
+    print("Last trims: " + ", ".join(f"{n[4:]} {t:+.3f}" for n, t in state["trims"].items()),
+          flush=True)
