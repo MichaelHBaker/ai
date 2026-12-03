@@ -31,7 +31,7 @@ from picamera2.outputs import FileOutput
 MODEL = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/hailo-models/yolov8m_h10.hef"
 THRESH = float(sys.argv[2]) if len(sys.argv) > 2 else 0.5
 PORT = 8000
-SIZE = (960, 540)
+SIZE = (1280, 720)   # main must be >= the 640x640 lores (model input) in both dimensions
 
 COCO = ["person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck",
         "boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench",
