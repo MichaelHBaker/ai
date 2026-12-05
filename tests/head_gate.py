@@ -108,9 +108,28 @@ def check(dets, d0):
     if best:
         return best, None
     n_l, n_r = len(dets[1]), len(dets[0])
+    if not why and n_l and n_r:
+        why.append("no face matched in both cameras (" + biggest_pair(dets, d0) + ")")
     reason = "; ".join(why) or ("no face matched in both cameras" if n_l or n_r
                                 else "no face seen")
     return None, f"faces L{n_l} R{n_r}: {reason}"
+
+
+def biggest_pair(dets, d0):
+    """Diagnostics for a rejected match: the largest face in each camera (a close person's
+    real face is the biggest thing YuNet finds) and each test match_faces applies."""
+    (lx0, ly0, lx1, ly1) = max((d[2] for d in dets[1]), key=lambda b: b[2] - b[0])
+    (rx0, ry0, rx1, ry1) = max((d[2] for d in dets[0]), key=lambda b: b[2] - b[0])
+    lw, rw, lh = lx1 - lx0, rx1 - rx0, ly1 - ly0
+    disp = (lx0 + lx1) / 2 - (rx0 + rx1) / 2
+    dy = abs((ly0 + ly1) / 2 - (ry0 + ry1) / 2)
+    ratio = max(lw, rw) / max(1, min(lw, rw))
+    clip = [n for n, b in (("L", (lx0, ly0, lx1, ly1)), ("R", (rx0, ry0, rx1, ry1)))
+            if stereo_range.clipped(b)]
+    return (f"biggest: L w{lw} x{lx0}-{lx1}, R w{rw} x{rx0}-{rx1}; disp {disp:.0f} "
+            f"(need >{d0 + 1:.0f}), size ratio {ratio:.2f} (max {SIZE_RATIO}), "
+            f"dy {dy:.0f} (max {max(20, 0.5 * lh):.0f})"
+            + (f", clipped {'+'.join(clip)}" if clip else ""))
 
 
 def loop(cams, d0, stop, quiet):
