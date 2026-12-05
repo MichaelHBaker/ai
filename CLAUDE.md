@@ -11,14 +11,16 @@ MDD10As and a Pololu D24V50F5 buck (5V, 5A) that powers the Pi through the GPIO 
 2. Read `OPEN_ITEMS.md` in full before answering anything. End every first answer
    with ONE open item: the one most relevant to the question, or if none is
    relevant, the most important one (items marked "blocks" come first).
-3. Git: reading is fine and expected (fetch, pull, log, status, diff). Never commit, push,
-   or change branches unless the owner asks. If a memory note says "never run git", it
-   means never WRITE — fetching is still required by step 1.
+3. Git: reading is fine and expected (fetch, pull, log, status, diff). Claude commits and
+   pushes robot code and docs to `main` itself (owner's standing OK, Dec 5 2026), then
+   tells the owner to `git pull` on the Pi. Stage files BY NAME only — never `git add -A`
+   or `git add .`: the repo folder holds private documents that must never be committed.
+   Never commit face data or `tests/stereo_cal.json`. No branches, PRs, amends, rebases or
+   force-pushes unless the owner asks.
 
 ## How the owner likes to work
 - One step at a time. Numbered steps, exact commands, then wait for the result.
 - Ask for meter readings or command output rather than assuming.
-- Give files to the owner to commit; the owner handles git.
 - At the end of a working session, offer an updated `OPEN_ITEMS.md`.
 
 ## Source of truth for wiring — check before giving ANY wiring advice
