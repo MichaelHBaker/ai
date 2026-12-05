@@ -8,23 +8,28 @@ Touches no motor GPIO and does not use the Hailo. Run through the wrapper:
 Prints one line per check (every PERIOD s):
     HEAD 23.5        a face is in both cameras, 23.5 in from the lenses
     NOHEAD ...       nobody qualifies, with the reason
-voice_bottle.py runs this as a child process and reads those lines. Stream with the face
-boxes at http://robot.local:8000/ ("HEAD 24in" on the one that qualifies).
+Stream with the face boxes at http://robot.local:8000/ ("HEAD 24in" on the one that
+qualifies). Other scripts import it: start() opens the cameras and the detection thread,
+`state` always holds the latest result, shutdown() closes everything (head_voice.py).
 
 Face DETECTION only (no recognition, nothing stored): OpenCV YuNet on the CPU, on each
-camera's 640x360 low-res stream. A HEAD is a face matched in BOTH cameras
-(stereo_range.match: similar height, not cut off by the left/right edge) whose stereo range
-is <= MAX_IN. Eyes/nose/mouth must be visible, so legs never count.
+camera's 640x360 low-res stream. A HEAD is a face matched in BOTH cameras whose stereo
+range is <= MAX_IN. Eyes/nose/mouth must be visible, so legs never count.
+Matching (match_faces): same height band, similar size, and POSITIVE disparity (the face
+must sit further right in the left camera). stereo_range.match pairs by height only, which
+on Dec 5 2026 let background "faces" (2-3 per camera with nobody there) pair with each
+other or steal the real face's partner -> "too far inf" and flicker.
 
 History: Dec 5 2026 v1 used Hailo "person" boxes and required the top of the box inside the
 frame to tell a head from legs. It never passed: the cameras sit ~4 in off the floor, so at
 35 in the frame top is only ~27 in up and a kneeling person's head is above it (box top at
 y=0 in every reading, 33-70 in). The Hailo-10H has no face model on this card (scrfd and
-personface are Hailo-8L only), hence YuNet on the CPU.
+personface are Hailo-8L only), hence YuNet on the CPU. First YuNet run: HEAD 12.8-15.6 in.
 
 Model (once):  ~/models/face/face_detection_yunet_2023mar.onnx  (OpenCV >= 4.8)
 Camera 0 = robot RIGHT, camera 1 = robot LEFT; both mounted upside down.
 """
+import math
 import os
 import sys
 import threading
@@ -40,12 +45,19 @@ import cam_detect   # MJPEG server, box drawing, detections dict
 import stereo_range
 
 DET_MODEL = os.path.expanduser("~/models/face/face_detection_yunet_2023mar.onnx")
-MAX_IN = float(sys.argv[1]) if len(sys.argv) > 1 else 40.0
+MAX_IN = 40.0
 MAIN = cam_detect.SIZE          # 1280x720: stereo calibration is in these pixels
 LORES = (640, 360)
 SCALE = MAIN[0] / LORES[0]
 DET_SCORE = 0.7
 PERIOD = 0.5
+SIZE_RATIO = 1.4                # left/right face widths must agree within this factor
+
+# Latest result, updated every frame pair by the detection thread.
+#   head: inches to the nearest qualifying face, or None
+#   reason: why not, when head is None ("faces L1 R0: ...")
+#   t: time.time() of that result
+state = {"head": None, "reason": "starting", "t": 0.0}
 
 
 def faces(det, img):
@@ -57,13 +69,40 @@ def faces(det, img):
     return out
 
 
+def match_faces(dets, d0):
+    """Pair left/right faces: similar height and size, positive disparity. Returns
+    [(li, ri, disparity)], best pairs first, each face used once."""
+    cands = []
+    for li, (_, _, (x0, y0, x1, y1)) in enumerate(dets[1]):
+        if stereo_range.clipped((x0, y0, x1, y1)):
+            continue
+        lw, lh, lx, ly = x1 - x0, y1 - y0, (x0 + x1) / 2, (y0 + y1) / 2
+        for ri, (_, _, (a0, b0, a1, b1)) in enumerate(dets[0]):
+            if stereo_range.clipped((a0, b0, a1, b1)):
+                continue
+            rw, rx, ry = a1 - a0, (a0 + a1) / 2, (b0 + b1) / 2
+            disp = lx - rx
+            ratio = max(lw, rw) / max(1, min(lw, rw))
+            dy = abs(ly - ry)
+            if disp <= d0 + 1 or ratio > SIZE_RATIO or dy > max(20, 0.5 * lh):
+                continue
+            cands.append((dy / max(1, lh) + (ratio - 1), li, ri, disp))
+    pairs, used_l, used_r = [], set(), set()
+    for _, li, ri, disp in sorted(cands):
+        if li not in used_l and ri not in used_r:
+            used_l.add(li)
+            used_r.add(ri)
+            pairs.append((li, ri, disp))
+    return pairs
+
+
 def check(dets, d0):
-    """Return (z_in, li, ri) for the nearest qualifying face, else (None, reason)."""
+    """Return ((z_in, li, ri), None) for the nearest qualifying face, else (None, reason)."""
     best, why = None, []
-    for _, li, ri, disp, _ in stereo_range.match(dets):
+    for li, ri, disp in match_faces(dets, d0):
         z_in = stereo_range.distance(disp, d0) / 0.0254
         if z_in > MAX_IN:
-            why.append(f"too far {z_in:.0f}in")
+            why.append("too far " + ("(very)" if math.isinf(z_in) else f"{z_in:.0f}in"))
         elif best is None or z_in < best[0]:
             best = (z_in, li, ri)
     if best:
@@ -74,7 +113,7 @@ def check(dets, d0):
     return None, f"faces L{n_l} R{n_r}: {reason}"
 
 
-def loop(cams, d0, stop):
+def loop(cams, d0, stop, quiet):
     det = cv2.FaceDetectorYN.create(DET_MODEL, "", LORES, DET_SCORE)
     last = 0.0
     while not stop.is_set():
@@ -85,13 +124,17 @@ def loop(cams, d0, stop):
             for side, idx in ((1, li), (0, ri)):
                 _, s, box = dets[side][idx]
                 dets[side][idx] = (f"HEAD {z_in:.0f}in", s, box)
+        state.update(head=best[0] if best else None, reason=reason, t=time.time())
         cam_detect.detections.update(dets)          # drawn on the stream
-        if time.time() - last >= PERIOD:
+        if not quiet and time.time() - last >= PERIOD:
             last = time.time()
             print(f"HEAD {best[0]:.1f}" if best else f"NOHEAD  {reason}", flush=True)
 
 
-def main():
+def start(quiet=False):
+    """Open both cameras + the stream outputs and start detection. Returns a handle for
+    shutdown(). The caller runs cam_detect.Server(...).serve_forever() if it wants the
+    web stream."""
     if not os.path.isfile(DET_MODEL):
         sys.exit(f"missing model: {DET_MODEL}")
     d0 = stereo_range.load_cal()
@@ -109,10 +152,26 @@ def main():
         cam.start_recording(MJPEGEncoder(), FileOutput(out))
         cam_detect.outputs[f"/cam{i}.mjpg"] = out
         cams.append(cam)
-
     stop = threading.Event()
-    worker = threading.Thread(target=loop, args=(cams, d0, stop), daemon=True)
+    worker = threading.Thread(target=loop, args=(cams, d0, stop, quiet), daemon=True)
     worker.start()
+    return cams, stop, worker
+
+
+def shutdown(handle):
+    cams, stop, worker = handle
+    stop.set()
+    worker.join(timeout=2)
+    for cam in cams:
+        cam.stop_recording()
+        cam.close()
+
+
+def main():
+    global MAX_IN
+    if len(sys.argv) > 1:
+        MAX_IN = float(sys.argv[1])
+    handle = start()
     print(f"Head gate: face in both cameras, <= {MAX_IN:.0f} in. "
           f"Stream at http://robot.local:{cam_detect.PORT}/ (Ctrl-C to stop)", flush=True)
     try:
@@ -120,10 +179,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        stop.set()
-        worker.join(timeout=2)
-        for cam in cams:
-            cam.stop_recording()
+        shutdown(handle)
 
 
 if __name__ == "__main__":
