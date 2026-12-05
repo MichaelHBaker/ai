@@ -4,7 +4,7 @@
 
 Touches no motor GPIO, does not use the Hailo. Run through the wrapper:
 
-    bash tests/run.sh tests/head_voice.py [MAX_IN]       (default 40 in)
+    bash tests/run.sh tests/head_voice.py [MAX_IN]       (default 300 in = 25 ft)
 
 Stream with the face boxes still at http://robot.local:8000/. Ctrl-C to quit.
 Uses head_gate.py (YuNet faces in both cameras + stereo range) and the mic/speaker/Vosk
@@ -33,7 +33,8 @@ def answer():
     if time.time() - s["t"] > STALE_S:
         return "sorry, my cameras are not running"
     if s["head"] is not None:
-        return f"yes, {s['head']:.0f} inches"
+        z = s["head"]
+        return f"yes, {z:.0f} inches" if z < 60 else f"yes, {z / 12:.0f} feet"
     reason = s["reason"]
     m = re.search(r"too far (\d+)in", reason)
     if m:
@@ -48,8 +49,7 @@ def answer():
 
 
 def main():
-    if len(sys.argv) > 1:
-        head_gate.MAX_IN = float(sys.argv[1])
+    head_gate.MAX_IN = float(sys.argv[1]) if len(sys.argv) > 1 else 300.0
     print(f"mic: {vb.MIC or 'NOT FOUND'}   speaker: {vb.SPEAKER or 'NOT FOUND'}", flush=True)
     if vb.MIC is None:
         sys.exit("microphone not found - check `arecord -l`")

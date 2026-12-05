@@ -13,7 +13,8 @@ qualifies). Other scripts import it: start() opens the cameras and the detection
 `state` always holds the latest result, shutdown() closes everything (head_voice.py).
 
 Face DETECTION only (no recognition, nothing stored): OpenCV YuNet on the CPU, on each
-camera's 640x360 low-res stream. A HEAD is a face matched in BOTH cameras whose stereo
+camera's full 1280x720 frame (Dec 5 2026: the 640x360 stream made a face at 20 ft ~9 px
+wide, below what YuNet finds; full res doubles that, for "see me" across a room). A HEAD is a face matched in BOTH cameras whose stereo
 range is <= MAX_IN. Eyes/nose/mouth must be visible, so legs never count.
 Matching (match_faces): same height band, similar size, and POSITIVE disparity (the face
 must sit further right in the left camera). stereo_range.match pairs by height only, which
@@ -37,7 +38,7 @@ import time
 
 import cv2
 from libcamera import Transform
-from picamera2 import Picamera2
+from picamera2 import MappedArray, Picamera2
 from picamera2.encoders import MJPEGEncoder
 from picamera2.outputs import FileOutput
 
@@ -47,8 +48,8 @@ import stereo_range
 DET_MODEL = os.path.expanduser("~/models/face/face_detection_yunet_2023mar.onnx")
 MAX_IN = 40.0
 MAIN = cam_detect.SIZE          # 1280x720: stereo calibration is in these pixels
-LORES = (640, 360)
-SCALE = MAIN[0] / LORES[0]
+PAD = 6                         # boxes are drawn this far OUTSIDE the face, because
+                                # detection runs on the same frame the stream draws on
 DET_SCORE = 0.7
 PERIOD = 0.5
 SIZE_RATIO = 1.4                # left/right face widths must agree within this factor
@@ -64,7 +65,7 @@ def faces(det, img):
     _, found = det.detect(img)
     out = []
     for f in [] if found is None else found:
-        x, y, w, h = (float(v) * SCALE for v in f[:4])
+        x, y, w, h = (float(v) for v in f[:4])
         out.append(("face", float(f[-1]), (int(x), int(y), int(x + w), int(y + h))))
     return out
 
@@ -132,11 +133,26 @@ def biggest_pair(dets, d0):
             + (f", clipped {'+'.join(clip)}" if clip else ""))
 
 
+def make_drawer(idx):
+    def draw(request):
+        with MappedArray(request, "main") as m:
+            for label, _, (x0, y0, x1, y1) in cam_detect.detections[idx]:
+                cv2.rectangle(m.array, (x0 - PAD, y0 - PAD), (x1 + PAD, y1 + PAD),
+                              (0, 255, 0, 0), 2)
+                cv2.putText(m.array, label, (x0 - PAD, max(y0 - PAD - 6, 14)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0, 0), 2)
+    return draw
+
+
+def grab(cam):
+    return cv2.cvtColor(cam.capture_array("main"), cv2.COLOR_BGRA2BGR)
+
+
 def loop(cams, d0, stop, quiet):
-    det = cv2.FaceDetectorYN.create(DET_MODEL, "", LORES, DET_SCORE)
+    det = cv2.FaceDetectorYN.create(DET_MODEL, "", MAIN, DET_SCORE)
     last = 0.0
     while not stop.is_set():
-        dets = {i: faces(det, cams[i].capture_array("lores")) for i in (0, 1)}
+        dets = {i: faces(det, grab(cams[i])) for i in (0, 1)}
         best, reason = check(dets, d0)
         if best:
             z_in, li, ri = best
@@ -164,9 +180,8 @@ def start(quiet=False):
         cam = Picamera2(i)
         cam.configure(cam.create_video_configuration(
             main={"size": MAIN, "format": "XRGB8888"},
-            lores={"size": LORES, "format": "RGB888"},      # BGR byte order, as OpenCV wants
             transform=Transform(hflip=1, vflip=1)))
-        cam.pre_callback = cam_detect.make_drawer(i)
+        cam.pre_callback = make_drawer(i)
         out = cam_detect.StreamingOutput()
         cam.start_recording(MJPEGEncoder(), FileOutput(out))
         cam_detect.outputs[f"/cam{i}.mjpg"] = out
