@@ -54,8 +54,10 @@ PAD = 6                         # boxes are drawn this far OUTSIDE the face, bec
 DET_SCORE = 0.7
 PERIOD = 0.5
 SIZE_RATIO = 1.4                # left/right face widths must agree within this factor
-STATIC_S = 10.0                 # a face that has not moved for this long is a picture
-STATIC_TOL = 0.10               # "not moved": centre within max(6 px, this x face width)
+STATIC_S = 3.0                  # a face that has not moved for this long is a picture
+                                # (short: the users are a 3 and a 5 year old, who never
+                                # hold still - owner, Dec 5 2026)
+STATIC_TOL = 0.15               # "not moved": centre within max(10 px, this x face width)
 
 # Latest result, updated every frame pair by the detection thread.
 #   head: inches to the nearest qualifying face, or None
@@ -105,7 +107,7 @@ class StillFilter:
                 near = {"anchor": box, "box": box, "since": now, "last": now}
                 self.tracks.append(near)
             ax, ay = self._centre(near["anchor"])
-            if max(abs(cx - ax), abs(cy - ay)) > max(6, STATIC_TOL * w):
+            if max(abs(cx - ax), abs(cy - ay)) > max(10, STATIC_TOL * w):
                 near["anchor"], near["since"] = box, now          # it moved: restart clock
             near["box"], near["last"] = box, now
             (still if now - near["since"] >= STATIC_S else moving).append(item)
