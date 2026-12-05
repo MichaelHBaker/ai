@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ask the robot "can you see my head?" and it answers out loud: "yes, 24 inches" or
+"""Say "see me" and the robot answers out loud: "yes, 24 inches" or
 "no" with the reason. For trying the head gate at different distances without a screen.
 
 Touches no motor GPIO, does not use the Hailo. Run through the wrapper:
@@ -8,8 +8,8 @@ Touches no motor GPIO, does not use the Hailo. Run through the wrapper:
 
 Stream with the face boxes still at http://robot.local:8000/. Ctrl-C to quit.
 Uses head_gate.py (YuNet faces in both cameras + stereo range) and the mic/speaker/Vosk
-setup from voice_bottle.py (devices found by name). Replies never contain the word
-"head", so the mic hearing the speaker cannot re-trigger the question.
+setup from voice_bottle.py (devices found by name). Replies never contain "see me", so
+the mic hearing the speaker cannot re-trigger the question.
 """
 import json
 import re
@@ -24,7 +24,7 @@ import cam_detect
 import head_gate
 import voice_bottle as vb
 
-QUESTION = "can you see my head"
+QUESTION = "see me"
 STALE_S = 1.5        # a detection result older than this counts as "not looking"
 
 
@@ -61,7 +61,7 @@ def main():
                             str(vb.RATE), "-c", "1", "-t", "raw"], stdout=subprocess.PIPE)
     vb.say("ready")
     rec.Reset()
-    print(f'Ask: "{QUESTION}?"  (max {head_gate.MAX_IN:.0f} in; stream at '
+    print(f'Say: "{QUESTION}"  (max {head_gate.MAX_IN:.0f} in; stream at '
           f"http://robot.local:{cam_detect.PORT}/; Ctrl-C to quit)", flush=True)
     try:
         while True:
@@ -71,7 +71,7 @@ def main():
             if not rec.AcceptWaveform(data):
                 continue
             text = json.loads(rec.Result()).get("text", "")
-            if "head" not in text.split():
+            if QUESTION not in text:
                 continue
             s = head_gate.state
             print(f"heard: {text}   -> head={s['head']}  ({s['reason']})", flush=True)
