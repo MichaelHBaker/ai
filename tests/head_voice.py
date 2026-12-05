@@ -51,6 +51,7 @@ def main():
     print(f"mic: {vb.MIC or 'NOT FOUND'}   speaker: {vb.SPEAKER or 'NOT FOUND'}", flush=True)
     if vb.MIC is None:
         sys.exit("microphone not found - check `arecord -l`")
+    vb.start_keep_awake()
     handle = head_gate.start(quiet=True)
     server = cam_detect.Server(("", cam_detect.PORT), cam_detect.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -22,12 +22,15 @@ re-enumerates (Dec 3 2026: power-cycling the speaker moved it from card 3 to car
   speaker = "USB2.0 Device"         (aplay -l; it also lists a capture device - not used)
 """
 import json
+import math
 import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
+import time
 
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
@@ -61,11 +64,47 @@ def pull_down():
         subprocess.run(["pinctrl", "set", str(p), "ip", "pd"], check=False)
 
 
+SPEAKER_LOCK = threading.Lock()   # say() and keep_awake() must not open the device at once
+KEEP_AWAKE_S = 60                 # the speaker switches itself off after a few silent minutes
+                                  # and then needs its button pressed (Dec 5 2026)
+_HUM = bytes(b for i in range(4800)                      # 0.3 s of 50 Hz at ~-50 dBFS:
+             for b in int(100 * math.sin(2 * 3.14159 * 50 * i / 16000))
+             .to_bytes(2, "little", signed=True))         # inaudible, but not digital silence
+
+
+def speaker():
+    """Re-find the speaker every time: it re-enumerates with a new card number when it
+    wakes or is power-cycled (card 3 -> 2 -> 3 on Dec 3-5 2026)."""
+    global SPEAKER
+    SPEAKER = find_card("aplay", SPEAKER_NAME)
+    return SPEAKER
+
+
 def say(text):
     print(f"[say] {text}", flush=True)
-    if SPEAKER and shutil.which("espeak-ng"):
-        subprocess.run(f'espeak-ng --stdout "{text}" | aplay -q -D {SPEAKER}',
-                       shell=True, check=False)
+    with SPEAKER_LOCK:
+        dev = speaker()
+        if dev and shutil.which("espeak-ng"):
+            subprocess.run(f'espeak-ng --stdout "{text}" | aplay -q -D {dev}',
+                           shell=True, check=False)
+        elif not dev:
+            print("  (speaker NOT FOUND - press its button)", flush=True)
+
+
+def keep_awake():
+    """Background thread: play a near-silent hum every KEEP_AWAKE_S so the speaker's
+    idle timer never runs out. Started by start_keep_awake()."""
+    while True:
+        time.sleep(KEEP_AWAKE_S)
+        with SPEAKER_LOCK:
+            dev = speaker()
+            if dev:
+                subprocess.run(["aplay", "-q", "-D", dev, "-f", "S16_LE", "-r", "16000",
+                                "-c", "1", "-t", "raw"], input=_HUM, check=False)
+
+
+def start_keep_awake():
+    threading.Thread(target=keep_awake, daemon=True).start()
 
 
 def stop_child(child):
@@ -83,6 +122,7 @@ def main():
           f"({SPEAKER_NAME})", flush=True)
     if MIC is None:
         sys.exit("microphone not found - check `arecord -l`")
+    start_keep_awake()
     if not os.path.isdir(MODEL_DIR):
         sys.exit(f"Vosk model not found at {MODEL_DIR}")
     SetLogLevel(-1)
