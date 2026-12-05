@@ -43,6 +43,8 @@ def answer():
         return "no, I only see faces far away"
     if "biggest" in reason:       # a face in each camera, but they did not pair up
         return "no, my two cameras do not agree on your face"
+    if "only still faces" in reason:
+        return "no, I only see pictures. wave or move a little"
     if "no face matched" in reason:
         return "no, only one camera sees a face. move to the middle"
     return "no, I do not see a face"

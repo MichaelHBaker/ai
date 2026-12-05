@@ -15,7 +15,8 @@ qualifies). Other scripts import it: start() opens the cameras and the detection
 Face DETECTION only (no recognition, nothing stored): OpenCV YuNet on the CPU, on each
 camera's full 1280x720 frame (Dec 5 2026: the 640x360 stream made a face at 20 ft ~9 px
 wide, below what YuNet finds; full res doubles that, for "see me" across a room). A HEAD is a face matched in BOTH cameras whose stereo
-range is <= MAX_IN. Eyes/nose/mouth must be visible, so legs never count.
+range is <= MAX_IN. Eyes/nose/mouth must be visible, so legs never count. Faces that have
+not moved for STATIC_S are pictures and are ignored (StillFilter).
 Matching (match_faces): same height band, similar size, and POSITIVE disparity (the face
 must sit further right in the left camera). stereo_range.match pairs by height only, which
 on Dec 5 2026 let background "faces" (2-3 per camera with nobody there) pair with each
@@ -53,6 +54,8 @@ PAD = 6                         # boxes are drawn this far OUTSIDE the face, bec
 DET_SCORE = 0.7
 PERIOD = 0.5
 SIZE_RATIO = 1.4                # left/right face widths must agree within this factor
+STATIC_S = 10.0                 # a face that has not moved for this long is a picture
+STATIC_TOL = 0.10               # "not moved": centre within max(6 px, this x face width)
 
 # Latest result, updated every frame pair by the detection thread.
 #   head: inches to the nearest qualifying face, or None
@@ -68,6 +71,46 @@ def faces(det, img):
         x, y, w, h = (float(v) for v in f[:4])
         out.append(("face", float(f[-1]), (int(x), int(y), int(x + w), int(y + h))))
     return out
+
+
+class StillFilter:
+    """Per-camera: ignore faces that have not moved for STATIC_S - paintings and photos.
+    Dec 5 2026: two painted faces on the wall (a woman + child canvas, a portrait) showed
+    up as 1-3 'faces' per camera with nobody there; with a 25 ft range they would range at
+    ~10-12 ft and answer "yes". A real person, above all a small child, keeps moving.
+    Tracks follow a face from frame to frame; the clock restarts whenever its centre moves
+    more than the tolerance from where the clock started (the anchor)."""
+
+    def __init__(self):
+        self.tracks = []          # {"anchor": box, "box": box, "since": t, "last": t}
+
+    @staticmethod
+    def _centre(b):
+        return (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+
+    def split(self, found, now):
+        """found: [(label, score, box)] -> (moving, still) lists of the same tuples."""
+        moving, still = [], []
+        for item in found:
+            box = item[2]
+            cx, cy = self._centre(box)
+            w = box[2] - box[0]
+            near = None
+            for t in self.tracks:
+                tx, ty = self._centre(t["box"])
+                if abs(cx - tx) < 0.6 * w and abs(cy - ty) < 0.6 * w and t["last"] != now:
+                    near = t
+                    break
+            if near is None:
+                near = {"anchor": box, "box": box, "since": now, "last": now}
+                self.tracks.append(near)
+            ax, ay = self._centre(near["anchor"])
+            if max(abs(cx - ax), abs(cy - ay)) > max(6, STATIC_TOL * w):
+                near["anchor"], near["since"] = box, now          # it moved: restart clock
+            near["box"], near["last"] = box, now
+            (still if now - near["since"] >= STATIC_S else moving).append(item)
+        self.tracks = [t for t in self.tracks if now - t["last"] < 2.0]
+        return moving, still
 
 
 def match_faces(dets, d0):
@@ -97,8 +140,9 @@ def match_faces(dets, d0):
     return pairs
 
 
-def check(dets, d0):
-    """Return ((z_in, li, ri), None) for the nearest qualifying face, else (None, reason)."""
+def check(dets, d0, n_still=0):
+    """Return ((z_in, li, ri), None) for the nearest qualifying face, else (None, reason).
+    dets holds only MOVING faces; n_still = how many still ones (pictures) were dropped."""
     best, why = None, []
     for li, ri, disp in match_faces(dets, d0):
         z_in = stereo_range.distance(disp, d0) / 0.0254
@@ -112,8 +156,9 @@ def check(dets, d0):
     if not why and n_l and n_r:
         why.append("no face matched in both cameras (" + biggest_pair(dets, d0) + ")")
     reason = "; ".join(why) or ("no face matched in both cameras" if n_l or n_r
+                                else "only still faces (pictures)" if n_still
                                 else "no face seen")
-    return None, f"faces L{n_l} R{n_r}: {reason}"
+    return None, f"faces L{n_l} R{n_r} (+{n_still} still): {reason}"
 
 
 def biggest_pair(dets, d0):
@@ -150,17 +195,21 @@ def grab(cam):
 
 def loop(cams, d0, stop, quiet):
     det = cv2.FaceDetectorYN.create(DET_MODEL, "", MAIN, DET_SCORE)
+    filters = {0: StillFilter(), 1: StillFilter()}
     last = 0.0
     while not stop.is_set():
-        dets = {i: faces(det, grab(cams[i])) for i in (0, 1)}
-        best, reason = check(dets, d0)
+        dets, still = {}, {}
+        for i in (0, 1):
+            dets[i], still[i] = filters[i].split(faces(det, grab(cams[i])), time.time())
+        best, reason = check(dets, d0, len(still[0]) + len(still[1]))
         if best:
             z_in, li, ri = best
             for side, idx in ((1, li), (0, ri)):
                 _, s, box = dets[side][idx]
                 dets[side][idx] = (f"HEAD {z_in:.0f}in", s, box)
         state.update(head=best[0] if best else None, reason=reason, t=time.time())
-        cam_detect.detections.update(dets)          # drawn on the stream
+        cam_detect.detections.update(                 # drawn on the stream
+            {i: dets[i] + [("still", s, b) for _, s, b in still[i]] for i in (0, 1)})
         if not quiet and time.time() - last >= PERIOD:
             last = time.time()
             print(f"HEAD {best[0]:.1f}" if best else f"NOHEAD  {reason}", flush=True)
