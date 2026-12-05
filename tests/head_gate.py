@@ -57,6 +57,13 @@ SIZE_RATIO = 1.4                # left/right face widths must agree within this 
 STATIC_S = 3.0                  # a face that has not moved for this long is a picture
                                 # (short: the users are a 3 and a 5 year old, who never
                                 # hold still - owner, Dec 5 2026)
+DY_OFFSET = 50                  # px: the same face sits ~50 px higher/lower in one camera
+                                # than the other at every distance (Dec 5 2026: dy 50, 52,
+                                # 50 at disparities 36-58) - one camera is pitched ~4 deg
+                                # relative to the other (board play in its slot). Vertical
+                                # only, so stereo RANGE is unaffected. The height check allows
+                                # this much on top of its normal tolerance; the signed value
+                                # is printed (dy) so it can be narrowed to one side later.
 STATIC_TOL = 0.15               # "not moved": centre within max(10 px, this x face width)
 
 # Latest result, updated every frame pair by the detection thread.
@@ -130,9 +137,9 @@ def match_faces(dets, d0):
             disp = lx - rx
             ratio = max(lw, rw) / max(1, min(lw, rw))
             dy = abs(ly - ry)
-            if disp <= d0 + 1 or ratio > SIZE_RATIO or dy > max(20, 0.5 * lh):
+            if disp <= d0 + 1 or ratio > SIZE_RATIO or dy > DY_OFFSET + max(20, 0.5 * lh):
                 continue
-            cands.append((dy / max(1, lh) + (ratio - 1), li, ri, disp))
+            cands.append((abs(dy - DY_OFFSET) / max(1, lh) + (ratio - 1), li, ri, disp))
     pairs, used_l, used_r = [], set(), set()
     for _, li, ri, disp in sorted(cands):
         if li not in used_l and ri not in used_r:
@@ -170,13 +177,13 @@ def biggest_pair(dets, d0):
     (rx0, ry0, rx1, ry1) = max((d[2] for d in dets[0]), key=lambda b: b[2] - b[0])
     lw, rw, lh = lx1 - lx0, rx1 - rx0, ly1 - ly0
     disp = (lx0 + lx1) / 2 - (rx0 + rx1) / 2
-    dy = abs((ly0 + ly1) / 2 - (ry0 + ry1) / 2)
+    dy = (ly0 + ly1) / 2 - (ry0 + ry1) / 2          # signed: + = lower in the LEFT camera
     ratio = max(lw, rw) / max(1, min(lw, rw))
     clip = [n for n, b in (("L", (lx0, ly0, lx1, ly1)), ("R", (rx0, ry0, rx1, ry1)))
             if stereo_range.clipped(b)]
     return (f"biggest: L w{lw} x{lx0}-{lx1}, R w{rw} x{rx0}-{rx1}; disp {disp:.0f} "
             f"(need >{d0 + 1:.0f}), size ratio {ratio:.2f} (max {SIZE_RATIO}), "
-            f"dy {dy:.0f} (max {max(20, 0.5 * lh):.0f})"
+            f"dy {dy:+.0f} (max +-{DY_OFFSET + max(20, 0.5 * lh):.0f})"
             + (f", clipped {'+'.join(clip)}" if clip else ""))
 
 
@@ -206,6 +213,8 @@ def loop(cams, d0, stop, quiet):
         best, reason = check(dets, d0, len(still[0]) + len(still[1]))
         if best:
             z_in, li, ri = best
+            lb, rb = dets[1][li][2], dets[0][ri][2]
+            reason = f"dy {(lb[1] + lb[3]) / 2 - (rb[1] + rb[3]) / 2:+.0f}"   # signed offset
             for side, idx in ((1, li), (0, ri)):
                 _, s, box = dets[side][idx]
                 dets[side][idx] = (f"HEAD {z_in:.0f}in", s, box)
@@ -214,7 +223,8 @@ def loop(cams, d0, stop, quiet):
             {i: dets[i] + [("still", s, b) for _, s, b in still[i]] for i in (0, 1)})
         if not quiet and time.time() - last >= PERIOD:
             last = time.time()
-            print(f"HEAD {best[0]:.1f}" if best else f"NOHEAD  {reason}", flush=True)
+            print(f"HEAD {best[0]:.1f}  ({reason})" if best else f"NOHEAD  {reason}",
+                  flush=True)
 
 
 def start(quiet=False):
