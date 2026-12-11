@@ -3,6 +3,8 @@
 
     unknown face, too small to learn (> ~4-6 ft):
         "come closer so I can recognize you"          (at most every PROMPT_AGAIN_S)
+        then, while they stay unknown and too far, "closer" every COACH_S - or "a little
+        closer" once the face is NEAR_FRAC of the way there - up to COACH_MAX times
     unknown face close enough (right-camera face >= head_gate.REC_MIN_W px) for LEARN_S:
         "put your face at my eyes, and turn your head slowly from side to side"
                                          -> 20 samples, kept IN MEMORY only
@@ -33,6 +35,9 @@ NAMES_FILE = os.path.join(head_gate.FACES_DIR, "names.txt")
 PROMPT_AGAIN_S = 30      # "come closer ..." at most this often
 GREET_AGAIN_S = 300      # "hello NAME" at most this often per person
 UNKNOWN_FAR_S = 2.0      # an unknown face must be there this long before the prompt
+COACH_S = 4.0            # then "closer" this often while still too far ...
+COACH_MAX = 8            # ... at most this many times per approach
+NEAR_FRAC = 0.7          # face >= this x REC_MIN_W: "a little closer"
 LEARN_AFTER_S = 1.0      # ... and close + unknown this long before learning starts
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
@@ -69,7 +74,8 @@ class Greeter:
         self.mode = "idle"            # idle | learning | ask_name | confirm
         self.t = 0.0                  # when the current mode started
         self.far_since = self.close_since = None
-        self.last_prompt = 0.0
+        self.last_prompt = float("-inf")
+        self.last_coach, self.coached = 0.0, 0
         self.greeted = {}
         self.candidate = None
         self.tries = 0
@@ -112,9 +118,17 @@ class Greeter:
                 return
             self.close_since = None
             self.far_since = self.far_since or now
-            if now - self.far_since >= UNKNOWN_FAR_S and now - self.last_prompt > PROMPT_AGAIN_S:
-                self.last_prompt = now
+            if now - self.far_since < UNKNOWN_FAR_S:
+                return
+            if now - self.last_prompt > PROMPT_AGAIN_S:
+                self.last_prompt = self.last_coach = now
+                self.coached = 0
                 self.say("come closer so I can recognize you")
+            elif now - self.last_coach >= COACH_S and self.coached < COACH_MAX:
+                self.last_coach = now
+                self.coached += 1
+                near = s["face_w"] >= NEAR_FRAC * head_gate.REC_MIN_W
+                self.say("a little closer" if near else "closer")
         elif self.mode == "learning":
             if head_gate.enroll["ready"] is not None:
                 if not names_list():
