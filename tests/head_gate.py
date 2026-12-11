@@ -108,6 +108,7 @@ reload = {"now": False}         # set -> loop() reloads the gallery on its next 
 #   standing_close: box top cut off at the frame top and box >= half the frame tall
 PERSON_MODEL = cam_detect.DEFAULT_MODEL
 PERSON_PERIOD = 0.2
+PERSON_SCORE = 0.35             # was cam_detect's 0.5: legs-only views scored below it
 APPROACH_S = 2.0
 APPROACH_GROW = 1.3
 STAND_TOP_PX = 8
@@ -293,15 +294,36 @@ def biggest_pair(dets, d0):
             + (f", clipped {'+'.join(clip)}" if clip else ""))
 
 
-def person_loop(hailo, cam, stop):
+def persons(hailo, img, model_wh):
+    """Person boxes (MAIN px) in a MAIN-size BGR(A) frame. LETTERBOXED to the model's
+    square input, not squashed: Dec 11 2026 the squashed 16:9 -> 640x640 lores made a
+    legs-only figure half as wide and it was often not found at all."""
+    mw, mh = model_wh
+    scale = min(mw / MAIN[0], mh / MAIN[1])
+    w, h = int(MAIN[0] * scale), int(MAIN[1] * scale)
+    top = (mh - h) // 2
+    canvas = np.zeros((mh, mw, 3), dtype=np.uint8)
+    canvas[top:top + h, :w] = cv2.resize(img[:, :, :3], (w, h), interpolation=cv2.INTER_AREA)
+    out = []
+    for d in hailo.run(canvas)[0]:                # class 0 = person: [y0, x0, y1, x1, score]
+        if d[4] >= PERSON_SCORE:
+            y0, x0, y1, x1 = (float(v) for v in d[:4])
+            box = (int(x0 * mw / scale), int((y0 * mh - top) / scale),
+                   int(x1 * mw / scale), int((y1 * mh - top) / scale))
+            out.append((float(d[4]), tuple(max(0, min(v, lim)) for v, lim in
+                                            zip(box, (MAIN[0], MAIN[1]) * 2))))
+    return out
+
+
+def person_loop(hailo, cam, stop, model_wh):
     hist = []                                     # (t, area) of the biggest person box
     while not stop.is_set():
-        frame = cam.capture_array("lores")
+        img = cam.capture_array("main")
         now = time.time()
-        found = [d for d in cam_detect.extract(hailo.run(frame), *MAIN) if d[0] == "person"]
+        found = persons(hailo, img, model_wh)
         box = None
         if found:
-            box = max((d[2] for d in found), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+            box = max((b for _, b in found), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
             hist.append((now, (box[2] - box[0]) * (box[3] - box[1])))
             hist = [h for h in hist if now - h[0] <= APPROACH_S]
         else:
@@ -383,12 +405,12 @@ def start(quiet=False):
     d0 = stereo_range.load_cal()
     if d0 is None:
         sys.exit("no stereo calibration - run stereo_range.py --fit first")
-    hailo, lores = None, None
+    hailo, model_wh = None, None
     try:
         from picamera2.devices import Hailo
         hailo = Hailo(PERSON_MODEL)
         mh, mw, _ = hailo.get_input_shape()
-        lores = {"size": (mw, mh), "format": "RGB888"}
+        model_wh = (mw, mh)
     except Exception as e:                       # faces still work without it
         print(f"person detection OFF (Hailo: {e})", flush=True)
         hailo = None
@@ -397,7 +419,6 @@ def start(quiet=False):
         cam = Picamera2(i)
         cam.configure(cam.create_video_configuration(
             main={"size": MAIN, "format": "XRGB8888"},
-            **({"lores": lores} if lores and i == 0 else {}),
             transform=Transform(hflip=1, vflip=1),
             # FIXED focus at ~2 m (0.5 dioptre): sharp from ~1 m to the far wall. NOT
             # continuous AF: Dec 11 2026 snapshots showed the LEFT camera hazy/soft with
@@ -413,7 +434,7 @@ def start(quiet=False):
     stop = threading.Event()
     workers = [threading.Thread(target=loop, args=(cams, d0, stop, quiet), daemon=True)]
     if hailo:
-        workers.append(threading.Thread(target=person_loop, args=(hailo, cams[0], stop),
+        workers.append(threading.Thread(target=person_loop, args=(hailo, cams[0], stop, model_wh),
                                         daemon=True))
         people["on"] = True
     for w in workers:
