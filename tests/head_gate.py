@@ -100,6 +100,19 @@ enroll = {"name": None, "samples": [], "last": 0.0, "done": None, "ready": None,
           "autosave": True}
 reload = {"now": False}         # set -> loop() reloads the gallery on its next frame
 
+# PEOPLE (whole bodies), Hailo yolov8m on the RIGHT camera only, so a person walking up
+# STANDING - face above the frame, only legs/body visible - can be asked to kneel
+# (owner, Dec 11 2026). Off (people["on"] False) if the Hailo can't be opened.
+#   box: biggest person box (x0, y0, x1, y1) in MAIN pixels, or None
+#   approach: that box grew >= APPROACH_GROW x in area within APPROACH_S (walking toward us)
+#   standing_close: box top cut off at the frame top and box >= half the frame tall
+PERSON_MODEL = cam_detect.DEFAULT_MODEL
+PERSON_PERIOD = 0.2
+APPROACH_S = 2.0
+APPROACH_GROW = 1.3
+STAND_TOP_PX = 8
+people = {"on": False, "t": 0.0, "box": None, "approach": False, "standing_close": False}
+
 
 def faces(det, img):
     """-> ([(label, score, box)], {box: raw YuNet row}); the row (box + 5 landmarks) is
@@ -279,6 +292,25 @@ def biggest_pair(dets, d0):
             + (f", clipped {'+'.join(clip)}" if clip else ""))
 
 
+def person_loop(hailo, cam, stop):
+    hist = []                                     # (t, area) of the biggest person box
+    while not stop.is_set():
+        frame = cam.capture_array("lores")
+        now = time.time()
+        found = [d for d in cam_detect.extract(hailo.run(frame), *MAIN) if d[0] == "person"]
+        box = None
+        if found:
+            box = max((d[2] for d in found), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+            hist.append((now, (box[2] - box[0]) * (box[3] - box[1])))
+            hist = [h for h in hist if now - h[0] <= APPROACH_S]
+        else:
+            hist = []
+        approach = len(hist) >= 3 and hist[-1][1] >= APPROACH_GROW * min(a for _, a in hist)
+        standing = box is not None and box[1] <= STAND_TOP_PX and box[3] - box[1] >= MAIN[1] / 2
+        people.update(t=now, box=box, approach=approach, standing_close=standing)
+        time.sleep(PERSON_PERIOD)
+
+
 def make_drawer(idx):
     def draw(request):
         with MappedArray(request, "main") as m:
@@ -328,8 +360,12 @@ def loop(cams, d0, stop, quiet):
                 dets[side][idx] = (f"HEAD {name + ' ' if name else ''}{z_in:.0f}in", s, box)
         state.update(head=best[0] if best else None, reason=reason, t=time.time(),
                      name=name, face_w=face_w)
-        cam_detect.detections.update(                 # drawn on the stream
-            {i: dets[i] + [("still", s, b) for _, s, b in still[i]] for i in (0, 1)})
+        drawn = {i: dets[i] + [("still", s, b) for _, s, b in still[i]] for i in (0, 1)}
+        if people["box"] and time.time() - people["t"] < 1.0:
+            tag = ("approaching" if people["approach"]
+                   else "standing" if people["standing_close"] else "")
+            drawn[0] = drawn[0] + [(f"person {tag}", 0, people["box"])]
+        cam_detect.detections.update(drawn)           # drawn on the stream
         if not quiet and time.time() - last >= PERIOD:
             last = time.time()
             print(f"HEAD {best[0]:.1f}  ({reason})" if best else f"NOHEAD  {reason}",
@@ -345,11 +381,21 @@ def start(quiet=False):
     d0 = stereo_range.load_cal()
     if d0 is None:
         sys.exit("no stereo calibration - run stereo_range.py --fit first")
+    hailo, lores = None, None
+    try:
+        from picamera2.devices import Hailo
+        hailo = Hailo(PERSON_MODEL)
+        mh, mw, _ = hailo.get_input_shape()
+        lores = {"size": (mw, mh), "format": "RGB888"}
+    except Exception as e:                       # faces still work without it
+        print(f"person detection OFF (Hailo: {e})", flush=True)
+        hailo = None
     cams = []
     for i in (0, 1):
         cam = Picamera2(i)
         cam.configure(cam.create_video_configuration(
             main={"size": MAIN, "format": "XRGB8888"},
+            **({"lores": lores} if lores and i == 0 else {}),
             transform=Transform(hflip=1, vflip=1),
             # FIXED focus at ~2 m (0.5 dioptre): sharp from ~1 m to the far wall. NOT
             # continuous AF: Dec 11 2026 snapshots showed the LEFT camera hazy/soft with
@@ -363,15 +409,23 @@ def start(quiet=False):
         cam_detect.outputs[f"/cam{i}.mjpg"] = out
         cams.append(cam)
     stop = threading.Event()
-    worker = threading.Thread(target=loop, args=(cams, d0, stop, quiet), daemon=True)
-    worker.start()
-    return cams, stop, worker
+    workers = [threading.Thread(target=loop, args=(cams, d0, stop, quiet), daemon=True)]
+    if hailo:
+        workers.append(threading.Thread(target=person_loop, args=(hailo, cams[0], stop),
+                                        daemon=True))
+        people["on"] = True
+    for w in workers:
+        w.start()
+    return cams, stop, workers, hailo
 
 
 def shutdown(handle):
-    cams, stop, worker = handle
+    cams, stop, workers, hailo = handle
     stop.set()
-    worker.join(timeout=2)
+    for w in workers:
+        w.join(timeout=2)
+    if hailo:
+        hailo.close()
     for cam in cams:
         cam.stop_recording()
         cam.close()

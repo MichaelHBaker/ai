@@ -13,6 +13,9 @@
         "yes" -> saved to ~/faces/NAME.npy (added to, if NAME exists) -> "nice to meet you NAME"
         "no" / nothing -> asks once more, then gives up and FORGETS the samples
     known face: "hello NAME", at most every GREET_AGAIN_S per person.
+    a STANDING person walking toward the robot, or standing close with the body cut off at
+    the top of the frame, and no face in view (head_gate.people, Hailo):
+        "hello. please kneel down so I can see your face"   (at most every PROMPT_AGAIN_S)
 
 NAMES: Vosk can only pick out words it is told to expect, so names come from a list:
 ~/faces/names.txt, one name per line (Pi only, never in git), plus everyone already
@@ -77,7 +80,8 @@ class Greeter:
         self.far_since = self.close_since = None
         self.last_prompt = float("-inf")
         self.last_coach, self.coached = 0.0, 0
-        self.last_cannot = float("-inf")   # own timer: sharing last_prompt silenced it
+        self.last_cannot = float("-inf")
+        self.last_kneel = float("-inf")   # own timer: sharing last_prompt silenced it
         self.greeted = {}
         self.candidate = None
         self.tries = 0
@@ -101,6 +105,14 @@ class Greeter:
         if self.mode == "idle":
             if not (fresh and s["head"] is not None):
                 self.far_since = self.close_since = None
+                p = head_gate.people
+                if (p["box"] and now - p["t"] < STALE_S
+                        and (p["approach"] or p["standing_close"])
+                        and now - self.last_kneel > PROMPT_AGAIN_S):
+                    self.last_kneel = now
+                    why = "approaching" if p["approach"] else "standing close"
+                    print(f"[greet] person {why}, no face -> kneel", flush=True)
+                    self.say("hello. please kneel down so I can see your face")
                 return
             if s["name"]:
                 self.far_since = self.close_since = None
