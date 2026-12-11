@@ -50,6 +50,7 @@ import threading
 import time
 
 import cv2
+import numpy as np
 from libcamera import Transform, controls
 from picamera2 import MappedArray, Picamera2
 from picamera2.encoders import MJPEGEncoder
