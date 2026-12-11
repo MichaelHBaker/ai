@@ -351,7 +351,9 @@ class Greeter:
     def heard(self, words, spk=None):
         if self.mode == "voice":
             want = VOICE_STEPS[self.vstep]
-            if want in " ".join(words):
+            # Any of the phrase's words will do: the print is HOW it sounds, not what was
+            # said (Dec 11 2026: "now", "to me", "home now" were all thrown away).
+            if set(words) & set(want.split()):
                 if spk:
                     self.vsamples.append(spk)
                     self._voice_next()

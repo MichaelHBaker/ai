@@ -27,8 +27,8 @@ any other test:  sudo systemctl stop robot-voice   (logs: journalctl -u robot-vo
 """
 import json
 import os
+import queue
 import re
-import select
 import signal
 import subprocess
 import sys
@@ -227,11 +227,11 @@ def main():
                 [QUESTION, SHUTDOWN, "done playing", COME, GO_HOME, NEW_HOME, *STOP_WORDS,
                  "[unk]"])),
             "name": None}
-    spoke = {"now": False}
+    spoke = {"until": 0.0}
 
     def greet_say(text, **kw):
         vb.say(text, **kw)
-        spoke["now"] = True
+        spoke["until"] = time.time() + 0.3       # + speaker tail
 
     spk_model = SpkModel(SPK_MODEL_DIR) if os.path.isdir(SPK_MODEL_DIR) else None
     print(f"voice prints: {'ON' if spk_model else 'OFF (no ' + SPK_MODEL_DIR + ')'}",
@@ -246,6 +246,20 @@ def main():
     rec_names = None
     mic = subprocess.Popen(["arecord", "-q", "-D", vb.MIC, "-f", "S16_LE", "-r",
                             str(vb.RATE), "-c", "1", "-t", "raw"], stdout=subprocess.PIPE)
+    # Read the mic in its OWN thread, stamping each chunk: Dec 11 2026 the main loop
+    # stopped reading while the robot spoke, the 64 KB pipe (~2 s) filled, arecord overran,
+    # and the first word or two of every reply right after a prompt was lost ("go home
+    # now" -> "now"). Now only audio recorded WHILE the robot spoke is thrown away.
+    mic_q = queue.Queue()
+
+    def mic_reader():
+        while True:
+            d = mic.stdout.read(vb.CHUNK)
+            mic_q.put((time.time(), d))
+            if not d:
+                return
+
+    threading.Thread(target=mic_reader, daemon=True).start()
     vb.say("ready")
     active = None
     print(f'Say: "{QUESTION}", or "{SHUTDOWN}" twice to power off  (max '
@@ -254,7 +268,7 @@ def main():
     shutdown_asked, power_off = 0.0, False
     try:
         while True:
-            data = mic.stdout.read(vb.CHUNK)
+            t_chunk, data = mic_q.get()
             if not data:
                 sys.exit("microphone stream ended - check the mic device")
             greet.tick()
@@ -264,15 +278,10 @@ def main():
                 reply = move_reply(*fin, greet.player or "")
                 if reply:
                     greet_say(reply)
-            if spoke["now"]:
-                # The mic kept recording while the robot spoke and that audio is still
-                # queued in the pipe: drop it, or a prompt that SAYS a phrase ("say done
-                # playing ...") would be heard as the answer.
-                spoke["now"] = False
-                fd = mic.stdout.fileno()
-                while select.select([fd], [], [], 0)[0]:
-                    os.read(fd, 65536)
-                active = None
+            if t_chunk <= spoke["until"]:
+                # Recorded while the robot was talking: drop it, or a prompt that SAYS a
+                # phrase ("say, come to me") would be heard as the answer.
+                active = None                    # and start the next phrase fresh
                 continue
             g = greet.grammar()
             if g == "name" and rec_names != greeter.names_list():   # names may change
@@ -337,11 +346,11 @@ def main():
                 print(f"heard: {text}", flush=True)
                 mover.stop()
                 if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:
-                    vb.say("powering off. when the light turns red, switch me off")   # Pi 5 LED
+                    greet_say("powering off. when the light turns red, switch me off")   # Pi 5 LED
                     power_off = True
                     break
                 shutdown_asked = time.time()
-                vb.say("say it again to power off")
+                greet_say("say it again to power off")
                 rec.Reset()
                 continue
             if QUESTION not in text:
@@ -353,7 +362,7 @@ def main():
                 snapshot(handle[0], reply)
             except Exception as e:                     # never let a snapshot stop the Q&A
                 print(f"  snapshot failed: {e}", flush=True)
-            vb.say(reply)
+            greet_say(reply)
             rec.Reset()
     except KeyboardInterrupt:
         pass
