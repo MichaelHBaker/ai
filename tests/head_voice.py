@@ -37,7 +37,7 @@ import time
 
 import cv2
 import numpy as np
-from vosk import KaldiRecognizer, Model, SetLogLevel
+from vosk import KaldiRecognizer, Model, SetLogLevel, SpkModel
 
 import cam_detect
 import greeter
@@ -49,6 +49,8 @@ STOP_WORDS = ("stop", "halt", "freeze")
 NEW_HOME = "start here"     # after carrying the robot: here is home now. Deliberately no
                             # "home" in it - a half-heard "new home" would DRIVE.
 PATH_FILE = os.path.expanduser("~/.robot_path.json")
+SPK_MODEL_DIR = os.path.expanduser("~/models/vosk-model-spk-0.4")   # voice prints
+PLAYER_ONLY = ("come", "home", "done", NEW_HOME)   # in play mode: player's voice only
 
 
 def forget_path():
@@ -228,6 +230,14 @@ def main():
         vb.say(text, **kw)
         spoke["now"] = True
 
+    spk_model = SpkModel(SPK_MODEL_DIR) if os.path.isdir(SPK_MODEL_DIR) else None
+    print(f"voice prints: {'ON' if spk_model else 'OFF (no ' + SPK_MODEL_DIR + ')'}",
+          flush=True)
+    greeter.VOICE_ON["on"] = spk_model is not None
+    recs["voice"] = KaldiRecognizer(model, vb.RATE, json.dumps(["come", "home", "[unk]"]))
+    for k in ("play", "voice"):
+        if spk_model:
+            recs[k].SetSpkModel(spk_model)
     greet = greeter.Greeter(greet_say)
     mover = Mover(greet)
     rec_names = None
@@ -272,8 +282,17 @@ def main():
             rec = recs[g]
             if not rec.AcceptWaveform(data):
                 continue
-            text = json.loads(rec.Result()).get("text", "")
+            res = json.loads(rec.Result())
+            text, spk = res.get("text", ""), res.get("spk")
             words = text.split()
+            if g == "play" and any(p in text for p in PLAYER_ONLY) and spk_model:
+                ok, score = greet.voice_check(spk)
+                stxt = "no print" if score is None else f"{score:.2f}"
+                print(f"heard (play): {text}   voice {stxt} vs {greeter.VOICE_MATCH} -> "
+                      f"{'PLAYER' if ok else 'IGNORED'}", flush=True)
+                if not ok:
+                    rec.Reset()
+                    continue
             if mover.busy() and any(w in words for w in STOP_WORDS):
                 print(f"heard: {text} -> STOP", flush=True)
                 mover.stop()
@@ -306,8 +325,8 @@ def main():
                 continue
             if g not in ("cmd", "play"):
                 if text:                      # log [unk] too: shows the mic heard SOMETHING
-                    print(f"heard ({g}): {text}", flush=True)
-                    greet.heard(text.split())
+                    print(f"heard ({g}): {text}" + (" [voice]" if spk else ""), flush=True)
+                    greet.heard(text.split(), spk)
                     rec.Reset()
                 continue
             if SHUTDOWN in text:

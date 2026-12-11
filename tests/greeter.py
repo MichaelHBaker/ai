@@ -28,6 +28,12 @@
         labelled NAME on the stream, "see me" answers from it, and if it is gone LOST_S
         "NAME, where did you go?" ... back -> "there you are, NAME".
         Assumes one person in view: with two, the bigger (nearer) box is "the player".
+    VOICE (owner, Dec 11 2026: "current player only"): in play mode, commands count only
+    in the PLAYER's voice, so a grown-up can say "come" while teaching without the robot
+    moving. Stop words always work for anyone (head_voice.py). A player with no voice
+    print is taught one when play starts: "say, come" / "say, home", twice each - the same
+    words later checked (text-dependent prints are far better for half-second words).
+    Prints: ~/faces/NAME.voice.npy (Vosk x-vectors, Pi only, never in git).
 
 NAMES: Vosk can only pick out words it is told to expect, so names come from a list:
 ~/faces/names.txt, one name per line (Pi only, never in git), plus everyone already
@@ -59,6 +65,12 @@ LEARN_SAY_S = 20         # spoken estimate: 20 samples took 21 s in the first re
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
+VOICE_STEPS = ("come", "home", "come", "home")
+VOICE_MATCH = 0.50       # cosine similarity to the best stored print; TUNE from the logged
+                         # scores (owner's vs player's) - a starting guess
+VOICE_ADD = 0.70         # accepted with at least this: keep it as one more print
+VOICE_MAX = 30
+VOICE_ON = {"on": False}  # set by head_voice.py when the speaker model is loaded
 YES = {"yes", "yeah", "yep", "sure", "okay"}
 NO = {"no", "nope"}
 YESNO_WORDS = sorted(YES | NO)
@@ -107,6 +119,7 @@ class Greeter:
         self.asked_play = False
         self.anyone_seen = 0.0
         self.player = None
+        self.vstep, self.vsamples = 0, []
         self.lost_said = False   # own timer: sharing last_prompt silenced it
         self.greeted = {}
         self.candidate = None
@@ -121,7 +134,71 @@ class Greeter:
 
     def grammar(self):
         return {"ask_name": "name", "confirm": "yesno", "play_ask": "yesno",
-                "play": "play"}.get(self.mode, "cmd")
+                "play": "play", "voice": "voice"}.get(self.mode, "cmd")
+
+    # --- voice prints ---------------------------------------------------------------
+    @staticmethod
+    def _voice_path(name):
+        return os.path.join(head_gate.FACES_DIR, f"{name}.voice.npy")
+
+    def voices(self, name):
+        import numpy as np
+        try:
+            return np.load(self._voice_path(name))
+        except (OSError, ValueError):
+            return None
+
+    def _save_voice(self, name, vecs):
+        import numpy as np
+        old = self.voices(name)
+        arr = np.asarray(vecs, dtype=np.float32)
+        if old is not None:
+            arr = np.concatenate([old, arr])[-VOICE_MAX:]
+        os.makedirs(head_gate.FACES_DIR, mode=0o700, exist_ok=True)
+        np.save(self._voice_path(name), arr)
+
+    def voice_check(self, spk):
+        """(accepted, score) for a play-mode command. No print yet -> accepted (score None).
+        No x-vector (utterance too short) -> refused."""
+        import numpy as np
+        prints = self.voices(self.player) if self.player else None
+        if prints is None:
+            return True, None
+        if not spk:
+            return False, 0.0
+        v = np.asarray(spk, dtype=np.float32)
+        v /= np.linalg.norm(v) or 1
+        p = prints / np.maximum(np.linalg.norm(prints, axis=1, keepdims=True), 1e-9)
+        score = float(np.max(p @ v))
+        if score >= VOICE_ADD:
+            self._save_voice(self.player, [spk])
+        return score >= VOICE_MATCH, score
+
+    def _voice_prompt(self):
+        self.say(f"say, {VOICE_STEPS[self.vstep]}", wpm=PLAY_WPM, gap=PLAY_GAP)
+
+    def _start_play(self):
+        print(f"[greet] PLAY with {self.player}", flush=True)
+        self._set("play")
+        self.play_seen = time.time()
+        self.say("now we can play." if self.vsamples else "yay. let's play.")
+        self.say("when you are finished, say, done playing.", wpm=PLAY_WPM, gap=PLAY_GAP)
+
+    def _voice_next(self):
+        self.vstep += 1
+        self.tries = 0
+        if self.vstep < len(VOICE_STEPS):
+            self._voice_prompt()
+            return
+        if len(self.vsamples) >= 2:
+            self._save_voice(self.player, self.vsamples)
+            print(f"[greet] voice print saved for {self.player} "
+                  f"({len(self.vsamples)} samples)", flush=True)
+            self.say("thank you. now I know your voice")
+        else:
+            print(f"[greet] voice print FAILED for {self.player}", flush=True)
+            self.say("I could not learn your voice. I will listen to everyone")
+        self._start_play()
 
     def _set(self, mode):
         self.mode, self.t = mode, time.time()
@@ -228,6 +305,12 @@ class Greeter:
             elif now - self.t > LEARN_TIMEOUT_S:
                 self.say("I lost your face. come back closer")
                 self._forget("learning timed out")
+        elif self.mode == "voice" and self._waited(now) > ANSWER_S:
+            if self.tries == 0:
+                self.tries = 1
+                self._voice_prompt()
+            else:
+                self._voice_next()            # skip this word
         elif self.mode == "play_ask" and self._waited(now) > ANSWER_S:
             if self.tries == 0:               # Dec 11 2026: a "yes" went unheard once
                 self.tries = 1
@@ -263,16 +346,26 @@ class Greeter:
         self._set("idle")
         self.say("okay, maybe later")
 
-    def heard(self, words):
-        if self.mode == "play_ask":
+    def heard(self, words, spk=None):
+        if self.mode == "voice":
+            want = VOICE_STEPS[self.vstep]
+            if want in words:
+                if spk:
+                    self.vsamples.append(spk)
+                    self._voice_next()
+                else:                          # heard the word but too short to print
+                    print("[greet] no voice print in that one (too short)", flush=True)
+                    self._voice_prompt()
+        elif self.mode == "play_ask":
             if YES & set(words):
                 self.tries = 0
-                print(f"[greet] PLAY with {self.player}", flush=True)
-                self._set("play")
-                self.play_seen = time.time()
-                self.say("yay. let's play.")
-                self.say("when you are finished, say, done playing.",
-                         wpm=PLAY_WPM, gap=PLAY_GAP)
+                self.vstep, self.vsamples = 0, []
+                if self.voices(self.player) is None and VOICE_ON["on"]:
+                    self._set("voice")
+                    self.say("first, teach me your voice.")
+                    self._voice_prompt()
+                else:
+                    self._start_play()
             elif NO & set(words):
                 self._play_no()
         elif self.mode == "play":
