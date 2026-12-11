@@ -102,6 +102,8 @@ class Greeter:
                 return
             if s["face_w"] >= head_gate.REC_MIN_W:          # close enough to learn
                 self.close_since = self.close_since or now
+                if now - self.close_since >= LEARN_AFTER_S and not self._can_learn(now):
+                    return
                 if now - self.close_since >= LEARN_AFTER_S:
                     head_gate.start_enroll("_new", autosave=False)
                     self._set("learning")
@@ -127,6 +129,18 @@ class Greeter:
                 self._forget("learning timed out")
         elif self.mode in ("ask_name", "confirm") and now - self.t > ANSWER_S:
             self._retry()
+
+    def _can_learn(self, now):
+        """Learning needs the SFace model and at least one name to listen for. Dec 11 2026:
+        without the model it 'learned' for 40 s, collected nothing, and looped."""
+        missing = ("my face learning model is missing"
+                   if not os.path.isfile(head_gate.REC_MODEL)
+                   else "I do not know any names yet" if not names_list() else None)
+        if missing and now - self.last_prompt > PROMPT_AGAIN_S:
+            self.last_prompt = now
+            print(f"[greet] cannot learn: {missing}", flush=True)
+            self.say(f"hello. {missing}. ask a grown up to help")
+        return missing is None
 
     def _retry(self):
         self.tries += 1
