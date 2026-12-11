@@ -67,7 +67,7 @@ ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
 COME, GO_HOME = "come to me", "go home now"   # Dec 11 2026: one word ("come") is too
                          # short for Vosk to make a voice print at all; 3 words give ~90 frames
-VOICE_STEPS = (COME, GO_HOME, COME, GO_HOME)
+VOICE_STEPS = (COME, COME, GO_HOME, GO_HOME)   # each phrase twice in a row (owner)
 VOICE_MATCH = 0.50       # cosine similarity to the best stored print; TUNE from the logged
                          # scores (owner's vs player's) - a starting guess
 VOICE_ADD = 0.70         # accepted with at least this: keep it as one more print
@@ -177,7 +177,11 @@ class Greeter:
         return score >= VOICE_MATCH, score
 
     def _voice_prompt(self):
-        self.say(f"say, {VOICE_STEPS[self.vstep]}", wpm=PLAY_WPM, gap=PLAY_GAP)
+        i = self.vstep
+        if i > 0 and VOICE_STEPS[i] == VOICE_STEPS[i - 1] and self.tries == 0:
+            self.say("again")
+        else:
+            self.say(f"say, {VOICE_STEPS[i]}", wpm=PLAY_WPM, gap=PLAY_GAP)
 
     def _start_play(self):
         print(f"[greet] PLAY with {self.player}", flush=True)
