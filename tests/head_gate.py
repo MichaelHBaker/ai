@@ -38,7 +38,7 @@ import threading
 import time
 
 import cv2
-from libcamera import Transform
+from libcamera import Transform, controls
 from picamera2 import MappedArray, Picamera2
 from picamera2.encoders import MJPEGEncoder
 from picamera2.outputs import FileOutput
@@ -51,7 +51,8 @@ MAX_IN = 40.0
 MAIN = cam_detect.SIZE          # 1280x720: stereo calibration is in these pixels
 PAD = 6                         # boxes are drawn this far OUTSIDE the face, because
                                 # detection runs on the same frame the stream draws on
-DET_SCORE = 0.7
+DET_SCORE = 0.5                 # was 0.7; Dec 11 2026 nothing was found beyond ~6 ft.
+                                # The still-face filter now keeps paintings out instead.
 PERIOD = 0.5
 SIZE_RATIO = 1.4                # left/right face widths must agree within this factor
 STATIC_S = 3.0                  # a face that has not moved for this long is a picture
@@ -167,7 +168,10 @@ def check(dets, d0, n_still=0):
     reason = "; ".join(why) or ("no face matched in both cameras" if n_l or n_r
                                 else "only still faces (pictures)" if n_still
                                 else "no face seen")
-    return None, f"faces L{n_l} R{n_r} (+{n_still} still): {reason}"
+    sizes = " ".join(f"{side}w" + ",".join(str(b[2] - b[0]) for _, _, b in dets[i])
+                     for side, i in (("L", 1), ("R", 0)) if dets[i])
+    return None, (f"faces L{n_l} R{n_r} (+{n_still} still): {reason}"
+                  + (f" [{sizes}]" if sizes else ""))
 
 
 def biggest_pair(dets, d0):
@@ -241,7 +245,11 @@ def start(quiet=False):
         cam = Picamera2(i)
         cam.configure(cam.create_video_configuration(
             main={"size": MAIN, "format": "XRGB8888"},
-            transform=Transform(hflip=1, vflip=1)))
+            transform=Transform(hflip=1, vflip=1),
+            # Camera Module 3 has autofocus; without this the lens sits at a fixed position
+            # and faces across the room are soft (Dec 11 2026: none found past ~6 ft).
+            # Focus breathing may shift stereo ranges by a few % - fine for the gate.
+            controls={"AfMode": controls.AfModeEnum.Continuous}))
         cam.pre_callback = make_drawer(i)
         out = cam_detect.StreamingOutput()
         cam.start_recording(MJPEGEncoder(), FileOutput(out))
