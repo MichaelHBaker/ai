@@ -246,10 +246,12 @@ def start(quiet=False):
         cam.configure(cam.create_video_configuration(
             main={"size": MAIN, "format": "XRGB8888"},
             transform=Transform(hflip=1, vflip=1),
-            # Camera Module 3 has autofocus; without this the lens sits at a fixed position
-            # and faces across the room are soft (Dec 11 2026: none found past ~6 ft).
-            # Focus breathing may shift stereo ranges by a few % - fine for the gate.
-            controls={"AfMode": controls.AfModeEnum.Continuous}))
+            # FIXED focus at ~2 m (0.5 dioptre): sharp from ~1 m to the far wall. NOT
+            # continuous AF: Dec 11 2026 snapshots showed the LEFT camera hazy/soft with
+            # the speaker (2 in ahead of the lenses, beside that camera) blurred into the
+            # right edge of its view - continuous AF can lock onto that near object.
+            # Fixed focus also keeps the stereo scale steady (no focus breathing).
+            controls={"AfMode": controls.AfModeEnum.Manual, "LensPosition": 0.5}))
         cam.pre_callback = make_drawer(i)
         out = cam_detect.StreamingOutput()
         cam.start_recording(MJPEGEncoder(), FileOutput(out))
