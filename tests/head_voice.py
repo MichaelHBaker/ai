@@ -81,8 +81,8 @@ class Mover:
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT)
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
-        if kind == "come":
-            threading.Thread(target=self._feed, args=(self.proc,), daemon=True).start()
+        # home uses it too: backing away, it steers to keep the player where they were
+        threading.Thread(target=self._feed, args=(self.proc,), daemon=True).start()
 
     def _read(self, proc):
         for line in proc.stdout:
@@ -296,6 +296,8 @@ def main():
                 continue
             res = json.loads(rec.Result())
             text, spk = res.get("text", ""), res.get("spk")
+            if g == "cmd" and text:   # Dec 11 2026: "start here" got no response and
+                print(f"  heard (cmd): {text!r}", flush=True)    # nothing showed in the log
             if g == "voice":     # Dec 11 2026: the lesson heard NOTHING once - log everything
                 print(f"  voice result: {text!r} spk_frames {res.get('spk_frames')}", flush=True)
             words = text.split()

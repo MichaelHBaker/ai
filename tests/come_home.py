@@ -254,6 +254,7 @@ def move(kind, amt, ratio, deadline):
     forcing EQUAL counts curves it; and the old segment-by-segment replay stopped one side
     at every 5 cm and turned sharply into a chair."""
     base = dict(travel)
+    hold = None                          # bearing to keep the player at, while backing up
     s = 1 if amt > 0 else -1
     dl_sign, dr_sign = (s, s) if kind == "line" else (s, -s)
     duty = HOME_DUTY if kind == "line" else SPIN_DUTY
@@ -264,17 +265,37 @@ def move(kind, amt, ratio, deadline):
             break
         if time.time() > deadline:
             return False
-        trim = max(-TRIM_MAX, min(TRIM_MAX, KS * (pl - ratio * pr)))   # L ahead -> slow L
-        set_side("L", dl_sign * (duty - trim))
-        set_side("R", dr_sign * (duty + trim))
+        seen = time.time() - target["seen"] < 0.5 and target["bearing"] is not None
+        if kind == "line" and s < 0 and seen:
+            # Backing away from the player: steer to keep them at the bearing they had
+            # when home started (Dec 11 2026: holding the outbound L/R ratio 0.947 curved
+            # it right - wheels slip differently going backwards). + error -> turn right
+            # -> left side LESS backward.
+            if hold is None:
+                hold = target["bearing"]
+                print(f"  backing up holding the player at {hold:+.1f} deg", flush=True)
+            turn = max(-TURN_MAX, min(TURN_MAX, KT * (target["bearing"] - hold)))
+            set_side("L", -(duty - turn))
+            set_side("R", -(duty + turn))
+        else:
+            if kind == "line" and s < 0:
+                ratio = 1.0                  # no player in view: equal counts
+            trim = max(-TRIM_MAX, min(TRIM_MAX, KS * (pl - ratio * pr)))   # L ahead -> slow L
+            set_side("L", dl_sign * (duty - trim))
+            set_side("R", dr_sign * (duty + trim))
         time.sleep(0.02)
     set_side("L", 0)
     set_side("R", 0)
     time.sleep(0.15)
+    odometry()
+    pl, pr = abs(travel["L"] - base["L"]), abs(travel["R"] - base["R"])
+    print(f"  {kind} {amt:+.2f} m done: L/R travel {pl / max(pr, 1e-6):.3f}"
+          + (" (steered by the player)" if hold is not None else ""), flush=True)
     return True
 
 
 def home():
+    threading.Thread(target=reader, daemon=True).start()
     prims = primitives(load_path())
     if not prims:
         return finish("no_path")
