@@ -46,6 +46,16 @@ import voice_bottle as vb
 
 QUESTION = "see me"
 STOP_WORDS = ("stop", "halt", "freeze")
+NEW_HOME = "start here"     # after carrying the robot: here is home now. Deliberately no
+                            # "home" in it - a half-heard "new home" would DRIVE.
+PATH_FILE = os.path.expanduser("~/.robot_path.json")
+
+
+def forget_path():
+    try:
+        os.remove(PATH_FILE)
+    except OSError:
+        pass
 MOVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "come_home.py")
 
 
@@ -190,10 +200,7 @@ def main():
     vb.start_keep_awake()
     # Home = where the robot is when the program starts: a path left from before (it may
     # have been carried since) would send "home" somewhere else (Dec 11 2026).
-    try:
-        os.remove(os.path.expanduser("~/.robot_path.json"))
-    except OSError:
-        pass
+    forget_path()
     handle = head_gate.start(quiet=True)
     server = cam_detect.Server(("", cam_detect.PORT), cam_detect.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -208,11 +215,12 @@ def main():
     # "home" and the stop words work in ANY mode (Dec 11 2026: "home" after "done playing"
     # was ignored); "come" only in play mode - it needs a player to go to.
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, "home", *STOP_WORDS, "[unk]"])),
+                [QUESTION, SHUTDOWN, "home", NEW_HOME, *STOP_WORDS, "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,
                                      json.dumps(greeter.YESNO_WORDS + ["[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, "done playing", "come", "home", *STOP_WORDS, "[unk]"])),
+                [QUESTION, SHUTDOWN, "done playing", "come", "home", NEW_HOME, *STOP_WORDS,
+                 "[unk]"])),
             "name": None}
     spoke = {"now": False}
 
@@ -269,6 +277,15 @@ def main():
             if mover.busy() and any(w in words for w in STOP_WORDS):
                 print(f"heard: {text} -> STOP", flush=True)
                 mover.stop()
+                rec.Reset()
+                continue
+            if g in ("play", "cmd") and NEW_HOME in text:
+                print(f"heard: {text}", flush=True)
+                if mover.busy():
+                    print("  (moving - ignored)", flush=True)
+                else:
+                    forget_path()
+                    greet_say("okay, this is my new home")
                 rec.Reset()
                 continue
             if (g in ("play", "cmd") and "done" not in words
