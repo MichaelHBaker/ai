@@ -57,14 +57,14 @@ DUTY = 0.25              # same base duty as the bottle run
 KT, TURN_MAX = 0.004, 0.08
 SPIN_DUTY = 0.28
 SPIN_START_DEG, SPIN_END_DEG = 25.0, 10.0
-HOME_DUTY, MIN_DUTY = 0.28, 0.16
+HOME_DUTY = 0.22         # backing up blind: slower than "come"
+KS = 2.5                 # duty per metre of left/right travel difference (~KP per count)
 KP, TRIM_MAX = 0.001, 0.06     # front/rear balance within a side
 SEG_M = 0.05
 LOST_S = 1.0
 STALE_S = 0.6
 MAX_M = 4.0
 MAX_S = 40
-SEG_TIMEOUT_S = 4.0
 
 # --- motors ----------------------------------------------------------------------------
 counts, pwm_by, dir_by, devices = {}, {}, {}, []
@@ -230,33 +230,61 @@ def come():
         time.sleep(0.02)
 
 
+def primitives(p):
+    """Path segments -> [kind, metres]: "line" (sides same direction; + = forward, mean of
+    the two sides) or "spin" (sides opposite; + = turned right, mean wheel travel).
+    Consecutive same-kind segments are SUMMED, so steering wiggles vanish and an
+    interrupted home (recorded as backward lines) cancels the forward lines before it."""
+    out = []                                     # [kind, metres, sum dl, sum dr]
+    for dl, dr in p:
+        kind, amt = ("spin", (dl - dr) / 2) if dl * dr < 0 else ("line", (dl + dr) / 2)
+        if out and out[-1][0] == kind:
+            out[-1][1] += amt
+            out[-1][2] += dl
+            out[-1][3] += dr
+        else:
+            out.append([kind, amt, dl, dr])
+    return [o for o in out if abs(o[1]) > 0.01]
+
+
+def move(kind, amt, ratio, deadline):
+    """Drive one primitive with both sides running together, left travel kept at `ratio` x
+    right travel - the ratio the robot had on the way out. Dec 11 2026: the right encoders
+    count ~4% more than the left when the robot goes dead straight (camera-steered), so
+    forcing EQUAL counts curves it; and the old segment-by-segment replay stopped one side
+    at every 5 cm and turned sharply into a chair."""
+    base = dict(travel)
+    s = 1 if amt > 0 else -1
+    dl_sign, dr_sign = (s, s) if kind == "line" else (s, -s)
+    duty = HOME_DUTY if kind == "line" else SPIN_DUTY
+    while True:
+        odometry()
+        pl, pr = abs(travel["L"] - base["L"]), abs(travel["R"] - base["R"])
+        if (pl + pr) / 2 >= abs(amt) - 0.01:
+            break
+        if time.time() > deadline:
+            return False
+        trim = max(-TRIM_MAX, min(TRIM_MAX, KS * (pl - ratio * pr)))   # L ahead -> slow L
+        set_side("L", dl_sign * (duty - trim))
+        set_side("R", dr_sign * (duty + trim))
+        time.sleep(0.02)
+    set_side("L", 0)
+    set_side("R", 0)
+    time.sleep(0.15)
+    return True
+
+
 def home():
-    p = load_path()
-    if not p:
+    prims = primitives(load_path())
+    if not prims:
         return finish("no_path")
-    back = [[-dl, -dr] for dl, dr in reversed(p)]
-    print(f"  replaying {len(back)} segments backwards", flush=True)
-    goal = {"L": 0.0, "R": 0.0}
-    t0 = time.time()
-    for i, (dl, dr) in enumerate(back):
-        goal["L"] += dl
-        goal["R"] += dr
-        big = max(abs(dl), abs(dr)) or 1
-        ts = time.time()
-        while True:
-            odometry()
-            left = {s: goal[s] - travel[s] for s in "LR"}
-            for s, d in (("L", dl), ("R", dr)):
-                if abs(left[s]) < 0.004 or (left[s] > 0) != (d > 0) or abs(d) < 0.001:
-                    set_side(s, 0)
-                else:
-                    duty = max(MIN_DUTY, HOME_DUTY * abs(d) / big)
-                    set_side(s, duty if d > 0 else -duty)
-            if all(pwm_by[n].value == 0 for n in pwm_by):
-                break
-            if time.time() - ts > SEG_TIMEOUT_S or time.time() - t0 > MAX_S * 2:
-                return finish("home_timeout")    # finally saves path-so-far + this run
-            time.sleep(0.02)
+    back = [[k, -a, abs(dl) / max(abs(dr), 1e-6)] for k, a, dl, dr in reversed(prims)]
+    print("  home: " + ", ".join(f"{k} {a:+.2f} m (L/R {r:.3f})" for k, a, r in back),
+          flush=True)
+    deadline = time.time() + MAX_S * 2
+    for kind, amt, ratio in back:
+        if not move(kind, amt, min(1.2, max(0.83, ratio)), deadline):
+            return finish("home_timeout")    # finally saves path + this run (they cancel)
     all_off()
     try:
         os.remove(PATH_FILE)

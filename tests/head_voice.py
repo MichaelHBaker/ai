@@ -188,6 +188,12 @@ def main():
     if vb.MIC is None:
         sys.exit("microphone not found - check `arecord -l`")
     vb.start_keep_awake()
+    # Home = where the robot is when the program starts: a path left from before (it may
+    # have been carried since) would send "home" somewhere else (Dec 11 2026).
+    try:
+        os.remove(os.path.expanduser("~/.robot_path.json"))
+    except OSError:
+        pass
     handle = head_gate.start(quiet=True)
     server = cam_detect.Server(("", cam_detect.PORT), cam_detect.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
