@@ -59,7 +59,8 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 - The rocker switch breaks battery POSITIVE only. Negative stays connected. For real
   isolation UNPLUG THE BATTERY (preferred, owner Dec 2026): it breaks both poles and is the
   easiest to reach. Pulling the 25A fuse also works but breaks positive only.
-  `sudo poweroff` first and wait for the green LED to stop. The pack side is the female
+  `sudo poweroff` (or say "shut down" twice) first and wait for the Pi's LED to turn
+  solid red. The pack side is the female
   T-plug (shrouded contacts) — no cover needed; the robot-side male blades are dead once
   unplugged.
 - GPIO breakout (GeeekPi) orientation: the 5V/5V/GND end goes AWAY from the USB/Ethernet
@@ -70,7 +71,7 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
   `bash tests/run.sh tests/<test>.py` — it pulls 12/13/18/19 down on every exit incl.
   Ctrl-C and SSH drop (verified on the Pi Dec 1 2026). Don't use the old
   `python3 ...; for p in ...` one-liner: Ctrl-C skips its pull-down.
-- Before cutting power: `sudo poweroff`, wait for the green LED to stop.
+- Before cutting power: `sudo poweroff` or "shut down" twice, wait for the LED to turn red.
 - Beep-test a new breakout on all 40 pins before wiring it (one had an open IO13 trace).
 - Never power the Pi from USB-C and the buck at the same time.
 - If the breakout is off the Pi, the MDD10A PWM inputs float and the motors can run at full
@@ -81,6 +82,16 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 ## Connection rules (owner preference)
 - Screw, pressure (lever/IDC) or solder connections only. No DuPont for new work.
 - Do not tin wire ends that go into screw clamps.
+
+## Operating sequence (Dec 11 2026)
+1. Rocker ON, press the speaker's button (it cannot be woken from software).
+2. The `robot-voice` service starts `tests/head_voice.py` at boot; it says "ready".
+3. "see me" -> "yes, 12 feet" / "yes, NAME, 4 feet" / "no ..."
+4. "shut down" twice -> Pi powers off; LED turns solid red; rocker OFF; battery to charger.
+The service owns the cameras and mic: `sudo systemctl stop robot-voice` before any other
+test (it starts again at the next boot). Logs: `journalctl -u robot-voice -f`.
+Install/update: `bash service/install.sh` (also adds a sudoers rule allowing only
+`systemctl poweroff` without a password).
 
 ## Bring-up checks (fresh Pi)
 - Raspberry Pi OS 64-bit (desktop image, Dec 2026), user `michael`, host `robot.local`,

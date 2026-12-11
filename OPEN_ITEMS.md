@@ -18,7 +18,7 @@ Covers normal exit, crash, Ctrl-C, SSH drop. Does NOT cover SIGKILL, Pi power lo
 breakout off the Pi. (The old `python3 ...; for p in ...` one-liner is retired: Ctrl-C
 skips its pull-down.)
 
-Before cutting power: `sudo poweroff` and wait for the green LED to stop.
+Before cutting power: `sudo poweroff` (or say "shut down" twice) and wait for the LED to turn red.
 
 Also DONE: `run.sh` pulls the pins down and checks all four read lo BEFORE each test.
 Boot state already has the pull-downs on (`no pd` after a fresh boot, seen Dec 1), so the
@@ -173,7 +173,20 @@ often faster than the 10H for LLMs anyway).
   differ ~50 px vertically (one pitched ~4 deg; range unaffected) -> DY_OFFSET.
 - `tests/head_voice.py`: say "see me", it answers "yes, 32 inches" / "yes, 12 feet" / "no"
   + why (range 25 ft). 32 in confirmed by tape. Speaker kept awake by an inaudible hum.
-- NEXT: test "see me" at 5/10/15/20 ft; then write "come" (Hailo person tracking, slow,
+- Dec 11: "see me" works across the room (yes at 9, 10, 12, 14, 15 ft). Fixes that got it
+  there: fixed focus 0.5 dioptre (continuous AF locked on the speaker), SPEAKER MOVED to
+  the back of the camera bar (it blurred into the left camera's view), score 0.5. The LEFT
+  camera is still pitched ~4 deg down (face sits ~50 px higher in it; a standing child
+  closer than ~6-7 ft drops off its top edge). Board can't tilt 4 deg in its slot - check
+  whether the lens module sits crooked on the board.
+- Dec 11: recognition added (`head_gate.py enroll NAME` / `list`; SFace on the RIGHT
+  camera, faces >= 70 px ~ 4-6 ft); model ~/models/face/face_recognition_sface_2021dec.onnx
+  still to download + first enroll not yet tested. Children: parents' OK first.
+- Dec 11: autostart DONE - `robot-voice` service (see CLAUDE.md "Operating sequence");
+  "shut down" twice powers off (verified, LED red). The speaker still needs its button:
+  replacement = USB-audio speaker with no battery/button (Adafruit 3369 suggested); then
+  change SPEAKER_NAME in voice_bottle.py and make a new mount.
+- NEXT: write "come" (Hailo person tracking, slow,
   stop at a gap - proposed 3 ft, owner to confirm; stops on lost/time/travel; stop words
   always live; small children's voices may not be understood by the Vosk small model, so
   an adult says "stop").
