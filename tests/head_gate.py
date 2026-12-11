@@ -109,6 +109,12 @@ reload = {"now": False}         # set -> loop() reloads the gallery on its next 
 #   standing_close: box top cut off at the frame top and box >= half the frame tall
 PERSON_MODEL = cam_detect.DEFAULT_MODEL
 PERSON_PERIOD = 0.2
+# FEET distance (single camera, no sonar): the cameras sit low and the floor is flat, so
+# the row of the feet (person box bottom) gives the distance: lens-to-feet inches =
+# FEET_K / (row - FEET_V0). FEET_V0 = horizon row, FEET_K ~ lens height x focal px.
+# PLACEHOLDERS (4 in x 720 px, level camera) until fitted from taped distances.
+FEET_K = 2880.0
+FEET_V0 = 360.0
 PERSON_SCORE = 0.35             # was cam_detect's 0.5: legs-only views scored below it
 APPROACH_S = 2.0
 APPROACH_GROW = 1.3
@@ -314,6 +320,17 @@ def persons(hailo, img, model_wh):
             out.append((float(d[4]), tuple(max(0, min(v, lim)) for v, lim in
                                             zip(box, (MAIN[0], MAIN[1]) * 2))))
     return out
+
+
+def feet_in(box):
+    """Lens-to-feet distance in inches from a person box; 0 if the feet are at/under the
+    bottom edge (very close), 999 if at/above the horizon (far, or unusable)."""
+    row = box[3]
+    if row >= MAIN[1] - 3:
+        return 0.0
+    if row <= FEET_V0 + 5:
+        return 999.0
+    return FEET_K / (row - FEET_V0)
 
 
 def person_loop(hailo, cam, stop, model_wh):

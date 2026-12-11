@@ -45,6 +45,75 @@ import head_gate
 import voice_bottle as vb
 
 QUESTION = "see me"
+STOP_WORDS = ("stop", "halt", "freeze")
+MOVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "come_home.py")
+
+
+class Mover:
+    """Runs come_home.py as a child (it owns the motors) and feeds it the player's legs.
+    After it exits the PWM pins are pulled down (gpiozero leaves them floating)."""
+
+    def __init__(self, greet):
+        self.greet, self.proc, self.kind = greet, None, None
+        self.result = None
+
+    def busy(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self, kind):
+        self.kind, self.result = kind, None
+        self.proc = subprocess.Popen([sys.executable, "-u", MOVE, kind], text=True,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT)
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        if kind == "come":
+            threading.Thread(target=self._feed, args=(self.proc,), daemon=True).start()
+
+    def _read(self, proc):
+        for line in proc.stdout:
+            line = line.rstrip()
+            print(f"[move] {line}", flush=True)
+            if line.startswith("RESULT "):
+                self.result = line[7:]
+
+    def _feed(self, proc):
+        while proc.poll() is None:
+            seen = self.greet.player_seen()
+            msg = (f"P {seen[1]:.1f} {head_gate.feet_in(head_gate.people['box']):.1f}"
+                   if seen else "N")
+            try:
+                proc.stdin.write(msg + "\n")
+                proc.stdin.flush()
+            except (BrokenPipeError, ValueError):
+                return
+            time.sleep(0.1)
+
+    def stop(self):
+        if self.busy():
+            self.proc.send_signal(signal.SIGINT)
+
+    def finished(self):
+        """Once, after the child has exited: pull PWM down and return (kind, result)."""
+        if self.proc is None or self.proc.poll() is None:
+            return None
+        self.proc.wait()
+        vb.pull_down()
+        self.proc = None
+        return self.kind, self.result or "stopped"
+
+
+def move_reply(kind, result, name):
+    if kind == "come":
+        if result.startswith("arrived"):
+            return f"here I am, {name}"
+        if result == "lost":
+            return f"I lost you, {name}"
+        return None if result == "stopped" else "I had to stop"
+    if result == "home":
+        return "I am home"
+    if result == "no_path":
+        return "I am already home"
+    return None if result == "stopped" else "I could not get all the way home"
 STALE_S = 1.5        # a detection result older than this counts as "not looking"
 CAPTURES = os.path.expanduser("~/captures")
 SHUTDOWN = "shut down"
@@ -64,7 +133,13 @@ def answer(greet=None):
         name, deg = seen
         where = ("straight ahead" if abs(deg) < 8
                  else f"on my {'right' if deg > 0 else 'left'}")
-        return f"yes, {name}, I see your legs, {where}"
+        box = head_gate.people["box"]
+        feet = head_gate.feet_in(box)
+        print(f"  legs: bearing {deg:+.1f} deg, feet row {box[3]}, feet {feet:.0f} in "
+              f"(FEET_K {head_gate.FEET_K:.0f}, FEET_V0 {head_gate.FEET_V0:.0f})", flush=True)
+        far = (f", about {feet:.0f} inches" if feet < 60
+               else f", about {feet / 12:.0f} feet" if feet < 999 else "")
+        return f"yes, {name}, I see your legs, {where}{far}"
     if greet and greet.mode == "play":
         return f"no, {greet.player}, I cannot see you"
     reason = s["reason"]
@@ -127,8 +202,8 @@ def main():
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps([QUESTION, SHUTDOWN, "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,
                                      json.dumps(greeter.YESNO_WORDS + ["[unk]"])),
-            "play": KaldiRecognizer(model, vb.RATE,
-                                    json.dumps([QUESTION, SHUTDOWN, "done playing", "[unk]"])),
+            "play": KaldiRecognizer(model, vb.RATE, json.dumps(
+                [QUESTION, SHUTDOWN, "done playing", "come", "home", *STOP_WORDS, "[unk]"])),
             "name": None}
     spoke = {"now": False}
 
@@ -137,6 +212,7 @@ def main():
         spoke["now"] = True
 
     greet = greeter.Greeter(greet_say)
+    mover = Mover(greet)
     rec_names = None
     mic = subprocess.Popen(["arecord", "-q", "-D", vb.MIC, "-f", "S16_LE", "-r",
                             str(vb.RATE), "-c", "1", "-t", "raw"], stdout=subprocess.PIPE)
@@ -152,6 +228,12 @@ def main():
             if not data:
                 sys.exit("microphone stream ended - check the mic device")
             greet.tick()
+            fin = mover.finished()
+            if fin:
+                print(f"[move] {fin[0]} finished: {fin[1]}", flush=True)
+                reply = move_reply(*fin, greet.player or "")
+                if reply:
+                    greet_say(reply)
             if spoke["now"]:
                 # The mic kept recording while the robot spoke and that audio is still
                 # queued in the pipe: drop it, or a prompt that SAYS a phrase ("say done
@@ -174,6 +256,22 @@ def main():
             if not rec.AcceptWaveform(data):
                 continue
             text = json.loads(rec.Result()).get("text", "")
+            words = text.split()
+            if mover.busy() and any(w in words for w in STOP_WORDS):
+                print(f"heard: {text} -> STOP", flush=True)
+                mover.stop()
+                rec.Reset()
+                continue
+            if g == "play" and ("come" in words or "home" in words) and "done" not in words:
+                print(f"heard (play): {text}", flush=True)
+                kind = "come" if "come" in words else "home"
+                if mover.busy():
+                    print("  (already moving)", flush=True)
+                else:
+                    greet_say("coming" if kind == "come" else "going home")
+                    mover.start(kind)
+                rec.Reset()
+                continue
             if g == "play" and "done playing" in text:
                 print(f"heard (play): {text}", flush=True)
                 greet.heard(text.split())
@@ -187,6 +285,7 @@ def main():
                 continue
             if SHUTDOWN in text:
                 print(f"heard: {text}", flush=True)
+                mover.stop()
                 if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:
                     vb.say("powering off. when the light turns red, switch me off")   # Pi 5 LED
                     power_off = True
@@ -209,6 +308,14 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        if mover.busy():
+            mover.stop()
+            try:
+                mover.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                mover.proc.kill()
+        if mover.proc is not None:
+            vb.pull_down()
         mic.terminate()
         server.shutdown()
         head_gate.shutdown(handle)
