@@ -6,7 +6,8 @@
         then, while they stay unknown and too far, "closer" every COACH_S - or "a little
         closer" once the face is NEAR_FRAC of the way there - up to COACH_MAX times
     unknown face close enough (right-camera face >= head_gate.REC_MIN_W px) for LEARN_S:
-        "look me right in the eye"       -> 20 samples, kept IN MEMORY only
+        "look me right in the eye" + "now slowly turn your head. this takes about 20 seconds"
+                                         -> 20 samples, kept IN MEMORY only
         "I recognize your face. what is your name?"
         name heard (from the names list)  -> "did you say NAME?"
         "yes" -> saved to ~/faces/NAME.npy (added to, if NAME exists) -> "nice to meet you NAME"
@@ -38,6 +39,7 @@ COACH_S = 4.0            # then "closer" this often while still too far ...
 COACH_MAX = 8            # ... at most this many times per approach
 NEAR_FRAC = 0.7          # face >= this x REC_MIN_W: "a little closer"
 LEARN_AFTER_S = 1.0      # ... and close + unknown this long before learning starts
+LEARN_SAY_S = 20         # spoken estimate: 20 samples took 21 s in the first real run
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
@@ -114,6 +116,7 @@ class Greeter:
                     head_gate.start_enroll("_new", autosave=False)
                     self._set("learning")
                     self.say("look me right in the eye")
+                    self.say(f"now slowly turn your head. this takes about {LEARN_SAY_S} seconds")
                 return
             self.close_since = None
             self.far_since = self.far_since or now
