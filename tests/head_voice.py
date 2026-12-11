@@ -125,7 +125,8 @@ def main():
           + (f"   NOT in the speech model, cannot be heard: {', '.join(unknown)}"
              if unknown else ""), flush=True)
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps([QUESTION, SHUTDOWN, "[unk]"])),
-            "yesno": KaldiRecognizer(model, vb.RATE, json.dumps(["yes", "no", "[unk]"])),
+            "yesno": KaldiRecognizer(model, vb.RATE,
+                                     json.dumps(greeter.YESNO_WORDS + ["[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE,
                                     json.dumps([QUESTION, SHUTDOWN, "done playing", "[unk]"])),
             "name": None}
@@ -179,7 +180,7 @@ def main():
                 rec.Reset()
                 continue
             if g not in ("cmd", "play"):
-                if text and text != "[unk]":
+                if text:                      # log [unk] too: shows the mic heard SOMETHING
                     print(f"heard ({g}): {text}", flush=True)
                     greet.heard(text.split())
                     rec.Reset()

@@ -59,6 +59,9 @@ LEARN_SAY_S = 20         # spoken estimate: 20 samples took 21 s in the first re
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
+YES = {"yes", "yeah", "yep", "sure", "okay"}
+NO = {"no", "nope"}
+YESNO_WORDS = sorted(YES | NO)
 PLAY_WPM, PLAY_GAP = 100, 12     # slow, with 120 ms between words
 LOST_S = 3.0             # in play: no person box this long -> "where did you go?"
 F_PX = 720               # px focal length, 1280-wide frame (stereo fit ~711-722); bearing only
@@ -91,7 +94,8 @@ class Greeter:
     "cmd" (see me / shut down), "name" (names_list) or "yesno"."""
 
     def __init__(self, say):
-        self.say = say
+        self._say = say
+        self.spoke = 0.0
         self.mode = "idle"            # idle | learning | ask_name | confirm
         self.t = 0.0                  # when the current mode started
         self.far_since = self.close_since = None
@@ -107,6 +111,13 @@ class Greeter:
         self.greeted = {}
         self.candidate = None
         self.tries = 0
+
+    def say(self, text, **kw):
+        self._say(text, **kw)
+        self.spoke = time.time()      # answer clocks start when the robot STOPS talking
+
+    def _waited(self, now):
+        return now - max(self.t, self.spoke)
 
     def grammar(self):
         return {"ask_name": "name", "confirm": "yesno", "play_ask": "yesno",
@@ -164,7 +175,7 @@ class Greeter:
                     if body and not self.asked_play:
                         self.asked_play = True
                         print(f"[greet] {self.known} standing, no face -> play?", flush=True)
-                        self.player = self.known
+                        self.player, self.tries = self.known, 0
                         self._set("play_ask")
                         self.say(f"{self.known}, do you want to play with me?")
                     return
@@ -217,9 +228,13 @@ class Greeter:
             elif now - self.t > LEARN_TIMEOUT_S:
                 self.say("I lost your face. come back closer")
                 self._forget("learning timed out")
-        elif self.mode == "play_ask" and now - self.t > ANSWER_S:
-            self._play_no()
-        elif self.mode in ("ask_name", "confirm") and now - self.t > ANSWER_S:
+        elif self.mode == "play_ask" and self._waited(now) > ANSWER_S:
+            if self.tries == 0:               # Dec 11 2026: a "yes" went unheard once
+                self.tries = 1
+                self.say(f"{self.player}, do you want to play with me? say yes, or no")
+            else:
+                self._play_no()
+        elif self.mode in ("ask_name", "confirm") and self._waited(now) > ANSWER_S:
             self._retry()
 
     def _can_learn(self, now):
@@ -244,19 +259,21 @@ class Greeter:
             self.say("please tell me your name again")
 
     def _play_no(self):
+        self.tries = 0
         self._set("idle")
         self.say("okay, maybe later")
 
     def heard(self, words):
         if self.mode == "play_ask":
-            if "yes" in words:
+            if YES & set(words):
+                self.tries = 0
                 print(f"[greet] PLAY with {self.player}", flush=True)
                 self._set("play")
                 self.play_seen = time.time()
                 self.say("yay. let's play.")
                 self.say("when you are finished, say, done playing.",
                          wpm=PLAY_WPM, gap=PLAY_GAP)
-            elif "no" in words:
+            elif NO & set(words):
                 self._play_no()
         elif self.mode == "play":
             if "done" in words:
@@ -270,7 +287,7 @@ class Greeter:
                 self._set("confirm")
                 self.say(f"did you say {self.candidate}?")
         elif self.mode == "confirm":
-            if "yes" in words:
+            if YES & set(words):
                 path = head_gate.save_samples(self.candidate, head_gate.enroll["ready"])
                 print(f"[greet] saved {path}", flush=True)
                 head_gate.enroll["ready"] = None
@@ -279,5 +296,5 @@ class Greeter:
                 self.say(f"nice to meet you {self.candidate}")
                 self.candidate, self.tries = None, 0
                 self._set("idle")
-            elif "no" in words:
+            elif NO & set(words):
                 self._retry()
