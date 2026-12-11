@@ -51,6 +51,8 @@ FRONT_IN = 2.0           # robot front-most point is 2 in ahead of the lens plan
 GAP_IN = 12.0            # owner, Dec 11 2026: "within a foot of me"
 STOP_TRIM_IN = 1.0       # cut power this much early (coast + frame lag); tune on the floor
 STOP_LENS_IN = GAP_IN + FRONT_IN + STOP_TRIM_IN
+HANDOFF_IN = 24.0        # feet leave the frame bottom at ~17 in from the lenses (fit Dec 11):
+                         # at this reading, drive the rest straight on the encoders
 DUTY = 0.25              # same base duty as the bottle run
 KT, TURN_MAX = 0.004, 0.08
 SPIN_DUTY = 0.28
@@ -171,9 +173,20 @@ def finish(why):
 def come():
     threading.Thread(target=reader, daemon=True).start()
     t0, mode, last_log = time.time(), "start", 0.0
+    blind_to = None                      # forward travel (m) at which to stop, once blind
     while True:
         now = time.time()
         odometry()
+        fwd = (travel["L"] + travel["R"]) / 2
+        if blind_to is not None:
+            if fwd >= blind_to:
+                return finish(f"arrived blind (hand-off at {handoff:.0f} in)")
+            if total["m"] > MAX_M or now - t0 > MAX_S:
+                return finish("max_travel" if total["m"] > MAX_M else "time")
+            set_side("L", DUTY)
+            set_side("R", DUTY)
+            time.sleep(0.02)
+            continue
         if target["t"] and now - target["t"] > STALE_S:
             return finish("stale")
         if mode != "start" and now - target["seen"] > LOST_S:
@@ -190,6 +203,12 @@ def come():
         b, feet = target["bearing"], target["feet"]
         if feet <= STOP_LENS_IN:
             return finish(f"arrived feet {feet:.0f} in")
+        if feet <= HANDOFF_IN and mode == "track" and abs(b) < SPIN_END_DEG:
+            handoff = feet
+            blind_to = fwd + (feet - STOP_LENS_IN) * IN
+            print(f"  BLIND: feet {feet:.1f} in, {feet - STOP_LENS_IN:.1f} in more on "
+                  f"the encoders", flush=True)
+            continue
         if mode in ("start", "track") and abs(b) > SPIN_START_DEG:
             mode = "spin"
         elif mode in ("start", "spin") and abs(b) < SPIN_END_DEG:

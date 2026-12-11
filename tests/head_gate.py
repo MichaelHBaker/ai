@@ -112,9 +112,12 @@ PERSON_PERIOD = 0.2
 # FEET distance (single camera, no sonar): the cameras sit low and the floor is flat, so
 # the row of the feet (person box bottom) gives the distance: lens-to-feet inches =
 # FEET_K / (row - FEET_V0). FEET_V0 = horizon row, FEET_K ~ lens height x focal px.
-# PLACEHOLDERS (4 in x 720 px, level camera) until fitted from taped distances.
-FEET_K = 2880.0
-FEET_V0 = 360.0
+# Fitted Dec 11 2026 from two taped toe distances: 24 in -> row 610, 50 in -> row 477
+# (the old 4 in x 720 px guess read them as 12 and 25 in). Effective lens height ~8.5 in.
+# Feet leave the bottom of the frame closer than ~17 in, so come_home.py hands off to the
+# encoders at HANDOFF_IN.
+FEET_K = 6139.0
+FEET_V0 = 354.0
 PERSON_SCORE = 0.35             # was cam_detect's 0.5: legs-only views scored below it
 APPROACH_S = 2.0
 APPROACH_GROW = 1.3
