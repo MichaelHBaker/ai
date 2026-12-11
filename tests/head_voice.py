@@ -50,7 +50,9 @@ NEW_HOME = "start here"     # after carrying the robot: here is home now. Delibe
                             # "home" in it - a half-heard "new home" would DRIVE.
 PATH_FILE = os.path.expanduser("~/.robot_path.json")
 SPK_MODEL_DIR = os.path.expanduser("~/models/vosk-model-spk-0.4")   # voice prints
-PLAYER_ONLY = ("come", "home", "done", NEW_HOME)   # in play mode: player's voice only
+PLAYER_ONLY = ("come", "home", "done")   # in play mode: player's voice only. NOT "start
+# here" (a grown-up carries the robot - owner, Dec 11 2026: kids must not pick it up) and
+# NOT the stop words: both work in any voice.
 
 
 def forget_path():
