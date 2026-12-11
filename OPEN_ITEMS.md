@@ -186,7 +186,16 @@ often faster than the 10H for LLMs anyway).
   "shut down" twice powers off (verified, LED red). The speaker still needs its button:
   replacement = USB-audio speaker with no battery/button (Adafruit 3369 suggested); then
   change SPEAKER_NAME in voice_bottle.py and make a new mount.
-- NEXT: write "come" (Hailo person tracking, slow,
+- Dec 11: GREETING works end to end (tests/greeter.py, runs in the robot-voice service).
+  Standing person walking up (Hailo person box growing, or cut off at the top) -> "please
+  kneel down so I can see your face"; unknown face far -> "come closer so I can recognize
+  you" + "closer"/"a little closer"; close -> "look me right in the eye" + "now slowly turn
+  your head" (20 samples, ~20 s, in memory only); "what is your name?" -> "did you say
+  NAME?" -> yes -> saved ~/faces/NAME.npy; known face -> "hello NAME"; that person
+  standing up -> "NAME, do you want to play with me?" (answer not handled yet).
+  Names must be listed in ~/faces/names.txt (Pi only). SFace model downloaded Dec 11
+  (correct URL has /face_recognition_sface/ folder). Owner enrolled as michael.
+- NEXT: decide what "yes" to "play with me" does (e.g. "come"); write "come" (Hailo person tracking, slow,
   stop at a gap - proposed 3 ft, owner to confirm; stops on lost/time/travel; stop words
   always live; small children's voices may not be understood by the Vosk small model, so
   an adult says "stop").
