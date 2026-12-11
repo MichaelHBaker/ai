@@ -1,0 +1,26 @@
+# Robot voice program, started at boot. Installed by service/install.sh.
+#   status:  systemctl status robot-voice        logs: journalctl -u robot-voice -f
+#   stop for other tests (it owns the cameras + mic):  sudo systemctl stop robot-voice
+#   start again:  sudo systemctl start robot-voice    (or just reboot)
+#   never at boot again:  sudo systemctl disable --now robot-voice
+# Runs through tests/run.sh, so the motor PWM pins are pulled down before start and after
+# every exit, exactly as for a manual test. Say "shut down" twice to power the Pi off.
+[Unit]
+Description=Robot voice program (see me / shut down)
+After=network.target sound.target
+
+[Service]
+Type=simple
+User=michael
+WorkingDirectory=/home/michael/ai
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/bash /home/michael/ai/tests/run.sh tests/head_voice.py
+# SIGINT = the same clean exit as Ctrl-C (python finally + run.sh pull-down).
+KillSignal=SIGINT
+TimeoutStopSec=15
+# The USB mic can enumerate after the service starts -> it exits "mic not found"; retry.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

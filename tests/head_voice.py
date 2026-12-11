@@ -11,12 +11,21 @@ Every "see me" also saves a snapshot: both cameras side by side (LEFT | RIGHT, b
 with the answer and the reason printed on it, to ~/captures/seeme_<time>.jpg on the Pi
 (mode 700, never in git: it shows people's faces). Delete with: rm -r ~/captures
 Uses head_gate.py (YuNet faces in both cameras + stereo range) and the mic/speaker/Vosk
-setup from voice_bottle.py (devices found by name). Replies never contain "see me", so
-the mic hearing the speaker cannot re-trigger the question.
+setup from voice_bottle.py (devices found by name). Replies never contain a command
+phrase, so the mic hearing the speaker cannot re-trigger anything.
+
+"shut down" twice within SHUTDOWN_WINDOW_S powers the Pi off (sudo systemctl poweroff);
+wait for the green LED to stop, then turn the rocker switch off. One "shut down" alone only
+asks "say it again to power off" - so a stray one (or a child) cannot cut power.
+
+Runs at boot as the systemd service robot-voice (service/robot-voice.service, installed by
+service/install.sh). While the service runs it owns the cameras and mic: stop it first for
+any other test:  sudo systemctl stop robot-voice   (logs: journalctl -u robot-voice -f)
 """
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -33,6 +42,8 @@ import voice_bottle as vb
 QUESTION = "see me"
 STALE_S = 1.5        # a detection result older than this counts as "not looking"
 CAPTURES = os.path.expanduser("~/captures")
+SHUTDOWN = "shut down"
+SHUTDOWN_WINDOW_S = 10
 
 
 def answer():
@@ -77,7 +88,13 @@ def snapshot(cams, reply):
     print(f"  saved {path}", flush=True)
 
 
+def on_term(signum, frame):
+    """systemd stop / poweroff sends SIGTERM: leave through the same clean path as Ctrl-C."""
+    raise KeyboardInterrupt
+
+
 def main():
+    signal.signal(signal.SIGTERM, on_term)
     head_gate.MAX_IN = float(sys.argv[1]) if len(sys.argv) > 1 else 300.0
     print(f"mic: {vb.MIC or 'NOT FOUND'}   speaker: {vb.SPEAKER or 'NOT FOUND'}", flush=True)
     if vb.MIC is None:
@@ -88,13 +105,16 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     SetLogLevel(-1)
-    rec = KaldiRecognizer(Model(vb.MODEL_DIR), vb.RATE, json.dumps([QUESTION, "[unk]"]))
+    rec = KaldiRecognizer(Model(vb.MODEL_DIR), vb.RATE,
+                          json.dumps([QUESTION, SHUTDOWN, "[unk]"]))
     mic = subprocess.Popen(["arecord", "-q", "-D", vb.MIC, "-f", "S16_LE", "-r",
                             str(vb.RATE), "-c", "1", "-t", "raw"], stdout=subprocess.PIPE)
     vb.say("ready")
     rec.Reset()
-    print(f'Say: "{QUESTION}"  (max {head_gate.MAX_IN:.0f} in; stream at '
-          f"http://robot.local:{cam_detect.PORT}/; Ctrl-C to quit)", flush=True)
+    print(f'Say: "{QUESTION}", or "{SHUTDOWN}" twice to power off  (max '
+          f"{head_gate.MAX_IN:.0f} in; stream at http://robot.local:{cam_detect.PORT}/; "
+          f"Ctrl-C to quit)", flush=True)
+    shutdown_asked, power_off = 0.0, False
     try:
         while True:
             data = mic.stdout.read(vb.CHUNK)
@@ -103,6 +123,16 @@ def main():
             if not rec.AcceptWaveform(data):
                 continue
             text = json.loads(rec.Result()).get("text", "")
+            if SHUTDOWN in text:
+                print(f"heard: {text}", flush=True)
+                if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:
+                    vb.say("powering off. when the green light stops, switch me off")
+                    power_off = True
+                    break
+                shutdown_asked = time.time()
+                vb.say("say it again to power off")
+                rec.Reset()
+                continue
             if QUESTION not in text:
                 continue
             s = head_gate.state
@@ -120,6 +150,9 @@ def main():
         mic.terminate()
         server.shutdown()
         head_gate.shutdown(handle)
+    if power_off:
+        print("POWER OFF: sudo systemctl poweroff", flush=True)
+        subprocess.run(["sudo", "-n", "systemctl", "poweroff"], check=False)
 
 
 if __name__ == "__main__":
