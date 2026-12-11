@@ -2,10 +2,10 @@
 """Greeting new and known people - the conversation part of head_voice.py.
 
     unknown face, too small to learn (> ~4-6 ft):
-        "hello. come closer, put your face at camera level, and turn it from side to side"
-        (at most every PROMPT_AGAIN_S)
+        "come closer so I can recognize you"          (at most every PROMPT_AGAIN_S)
     unknown face close enough (right-camera face >= head_gate.REC_MIN_W px) for LEARN_S:
-        "keep turning your head slowly"  -> 20 samples, kept IN MEMORY only
+        "put your face at my eyes, and turn your head slowly from side to side"
+                                         -> 20 samples, kept IN MEMORY only
         "I recognize your face. what is your name?"
         name heard (from the names list)  -> "did you say NAME?"
         "yes" -> saved to ~/faces/NAME.npy (added to, if NAME exists) -> "nice to meet you NAME"
@@ -107,14 +107,14 @@ class Greeter:
                 if now - self.close_since >= LEARN_AFTER_S:
                     head_gate.start_enroll("_new", autosave=False)
                     self._set("learning")
-                    self.say("keep turning your head slowly")
+                    self.say("put your face at my eyes, "
+                             "and turn your head slowly from side to side")
                 return
             self.close_since = None
             self.far_since = self.far_since or now
             if now - self.far_since >= UNKNOWN_FAR_S and now - self.last_prompt > PROMPT_AGAIN_S:
                 self.last_prompt = now
-                self.say("hello. come closer, put your face at camera level, "
-                         "and turn it from side to side")
+                self.say("come closer so I can recognize you")
         elif self.mode == "learning":
             if head_gate.enroll["ready"] is not None:
                 if not names_list():

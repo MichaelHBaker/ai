@@ -64,6 +64,8 @@ def pull_down():
         subprocess.run(["pinctrl", "set", str(p), "ip", "pd"], check=False)
 
 
+SPEECH_WPM = 130                  # espeak default 175 is too fast for small children
+                                  # (owner, Dec 11 2026: "say it slowly")
 SPEAKER_LOCK = threading.Lock()   # say() and keep_awake() must not open the device at once
 KEEP_AWAKE_S = 60                 # the speaker switches itself off after a few silent minutes
                                   # and then needs its button pressed (Dec 5 2026)
@@ -85,7 +87,7 @@ def say(text):
     with SPEAKER_LOCK:
         dev = speaker()
         if dev and shutil.which("espeak-ng"):
-            subprocess.run(f'espeak-ng --stdout "{text}" | aplay -q -D {dev}',
+            subprocess.run(f'espeak-ng -s {SPEECH_WPM} --stdout "{text}" | aplay -q -D {dev}',
                            shell=True, check=False)
         elif not dev:
             print("  (speaker NOT FOUND - press its button)", flush=True)
