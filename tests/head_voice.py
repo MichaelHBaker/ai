@@ -199,7 +199,10 @@ def main():
     print(f"names: {', '.join(names) or '(none - add them to ' + greeter.NAMES_FILE + ')'}"
           + (f"   NOT in the speech model, cannot be heard: {', '.join(unknown)}"
              if unknown else ""), flush=True)
-    recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps([QUESTION, SHUTDOWN, "[unk]"])),
+    # "home" and the stop words work in ANY mode (Dec 11 2026: "home" after "done playing"
+    # was ignored); "come" only in play mode - it needs a player to go to.
+    recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
+                [QUESTION, SHUTDOWN, "home", *STOP_WORDS, "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,
                                      json.dumps(greeter.YESNO_WORDS + ["[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
@@ -262,7 +265,8 @@ def main():
                 mover.stop()
                 rec.Reset()
                 continue
-            if g == "play" and ("come" in words or "home" in words) and "done" not in words:
+            if (g in ("play", "cmd") and "done" not in words
+                    and ("home" in words or (g == "play" and "come" in words))):
                 print(f"heard (play): {text}", flush=True)
                 kind = "come" if "come" in words else "home"
                 if mover.busy():
