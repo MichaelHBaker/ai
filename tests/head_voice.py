@@ -28,6 +28,7 @@ any other test:  sudo systemctl stop robot-voice   (logs: journalctl -u robot-vo
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -117,8 +118,16 @@ def main():
              if unknown else ""), flush=True)
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps([QUESTION, SHUTDOWN, "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE, json.dumps(["yes", "no", "[unk]"])),
+            "play": KaldiRecognizer(model, vb.RATE,
+                                    json.dumps([QUESTION, SHUTDOWN, "done playing", "[unk]"])),
             "name": None}
-    greet = greeter.Greeter(vb.say)
+    spoke = {"now": False}
+
+    def greet_say(text):
+        vb.say(text)
+        spoke["now"] = True
+
+    greet = greeter.Greeter(greet_say)
     rec_names = None
     mic = subprocess.Popen(["arecord", "-q", "-D", vb.MIC, "-f", "S16_LE", "-r",
                             str(vb.RATE), "-c", "1", "-t", "raw"], stdout=subprocess.PIPE)
@@ -134,6 +143,16 @@ def main():
             if not data:
                 sys.exit("microphone stream ended - check the mic device")
             greet.tick()
+            if spoke["now"]:
+                # The mic kept recording while the robot spoke and that audio is still
+                # queued in the pipe: drop it, or a prompt that SAYS a phrase ("say done
+                # playing ...") would be heard as the answer.
+                spoke["now"] = False
+                fd = mic.stdout.fileno()
+                while select.select([fd], [], [], 0)[0]:
+                    os.read(fd, 65536)
+                active = None
+                continue
             g = greet.grammar()
             if g == "name" and rec_names != greeter.names_list():   # names may change
                 rec_names = greeter.names_list()
@@ -146,7 +165,12 @@ def main():
             if not rec.AcceptWaveform(data):
                 continue
             text = json.loads(rec.Result()).get("text", "")
-            if g != "cmd":
+            if g == "play" and "done playing" in text:
+                print(f"heard (play): {text}", flush=True)
+                greet.heard(text.split())
+                rec.Reset()
+                continue
+            if g not in ("cmd", "play"):
                 if text and text != "[unk]":
                     print(f"heard ({g}): {text}", flush=True)
                     greet.heard(text.split())

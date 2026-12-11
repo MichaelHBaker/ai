@@ -19,6 +19,10 @@
       ... unless that person was just recognised or met and has not left (someone - face
       or body - in view with no gap over LEFT_S): then once "NAME, do you want to play
       with me?" instead (owner, Dec 11 2026: standing up after meeting it got "kneel").
+        "yes" -> PLAY mode: "yay. let's play. say done playing when you are finished".
+        Stays in play mode (no greeting/kneel prompts; "see me" and "shut down" still
+        work) until "done playing" -> "thank you for playing, NAME". "no" or no answer in
+        ANSWER_S -> "okay, maybe later".  (owner, Dec 11 2026)
 
 NAMES: Vosk can only pick out words it is told to expect, so names come from a list:
 ~/faces/names.txt, one name per line (Pi only, never in git), plus everyone already
@@ -88,13 +92,15 @@ class Greeter:
         self.last_kneel = float("-inf")
         self.known = None             # name of the person recognised/met and still here
         self.asked_play = False
-        self.anyone_seen = 0.0   # own timer: sharing last_prompt silenced it
+        self.anyone_seen = 0.0
+        self.player = None   # own timer: sharing last_prompt silenced it
         self.greeted = {}
         self.candidate = None
         self.tries = 0
 
     def grammar(self):
-        return {"ask_name": "name", "confirm": "yesno"}.get(self.mode, "cmd")
+        return {"ask_name": "name", "confirm": "yesno", "play_ask": "yesno",
+                "play": "play"}.get(self.mode, "cmd")
 
     def _set(self, mode):
         self.mode, self.t = mode, time.time()
@@ -127,6 +133,8 @@ class Greeter:
                     if body and not self.asked_play:
                         self.asked_play = True
                         print(f"[greet] {self.known} standing, no face -> play?", flush=True)
+                        self.player = self.known
+                        self._set("play_ask")
                         self.say(f"{self.known}, do you want to play with me?")
                     return
                 if (body
@@ -178,6 +186,8 @@ class Greeter:
             elif now - self.t > LEARN_TIMEOUT_S:
                 self.say("I lost your face. come back closer")
                 self._forget("learning timed out")
+        elif self.mode == "play_ask" and now - self.t > ANSWER_S:
+            self._play_no()
         elif self.mode in ("ask_name", "confirm") and now - self.t > ANSWER_S:
             self._retry()
 
@@ -202,8 +212,24 @@ class Greeter:
             self._set("ask_name")
             self.say("please tell me your name again")
 
+    def _play_no(self):
+        self._set("idle")
+        self.say("okay, maybe later")
+
     def heard(self, words):
-        if self.mode == "ask_name":
+        if self.mode == "play_ask":
+            if "yes" in words:
+                print(f"[greet] PLAY with {self.player}", flush=True)
+                self._set("play")
+                self.say("yay. let's play. say done playing when you are finished")
+            elif "no" in words:
+                self._play_no()
+        elif self.mode == "play":
+            if "done" in words:
+                print(f"[greet] play over ({self.player})", flush=True)
+                self._set("idle")
+                self.say(f"thank you for playing, {self.player}")
+        elif self.mode == "ask_name":
             names = [w for w in words if w in names_list()]
             if names:
                 self.candidate = names[0]
