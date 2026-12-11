@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Greeting new and known people - the conversation part of head_voice.py.
+
+    unknown face, too small to learn (> ~4-6 ft):
+        "hello. come closer, put your face at camera level, and turn it from side to side"
+        (at most every PROMPT_AGAIN_S)
+    unknown face close enough (right-camera face >= head_gate.REC_MIN_W px) for LEARN_S:
+        "keep turning your head slowly"  -> 20 samples, kept IN MEMORY only
+        "I recognize your face. what is your name?"
+        name heard (from the names list)  -> "did you say NAME?"
+        "yes" -> saved to ~/faces/NAME.npy (added to, if NAME exists) -> "nice to meet you NAME"
+        "no" / nothing -> asks once more, then gives up and FORGETS the samples
+    known face: "hello NAME", at most every GREET_AGAIN_S per person.
+
+NAMES: Vosk can only pick out words it is told to expect, so names come from a list:
+~/faces/names.txt, one name per line (Pi only, never in git), plus everyone already
+enrolled. A name the small Vosk model has never heard of cannot be recognised at all;
+check_names() reports those at startup.
+
+Face data is biometric, and the people greeted may be children: samples are written to
+disk only after a name has been said AND confirmed with "yes". Owner's decision Dec 11 2026.
+
+Prompts never contain a word the active grammar listens for (the mic hears the speaker):
+asking for a name says no name; "did you say NAME?" is answered with a yes/no grammar.
+"""
+import os
+import time
+
+import head_gate
+import voice_bottle as vb
+
+NAMES_FILE = os.path.join(head_gate.FACES_DIR, "names.txt")
+PROMPT_AGAIN_S = 30      # "come closer ..." at most this often
+GREET_AGAIN_S = 300      # "hello NAME" at most this often per person
+UNKNOWN_FAR_S = 2.0      # an unknown face must be there this long before the prompt
+LEARN_AFTER_S = 1.0      # ... and close + unknown this long before learning starts
+LEARN_TIMEOUT_S = 40     # give up collecting samples after this
+ANSWER_S = 10            # time to say the name / yes-no
+STALE_S = 1.5
+
+
+def names_list():
+    names = set(head_gate.load_gallery())
+    try:
+        with open(NAMES_FILE) as f:
+            names |= {ln.strip().lower() for ln in f if ln.strip().isalpha()}
+    except OSError:
+        pass
+    return sorted(names)
+
+
+def check_names(model_dir):
+    """Names the Vosk model's vocabulary does not contain (cannot be recognised)."""
+    words_file = os.path.join(model_dir, "graph", "words.txt")
+    if not os.path.isfile(words_file):
+        return []
+    with open(words_file) as f:
+        vocab = {ln.split()[0] for ln in f if ln.strip()}
+    return [n for n in names_list() if n not in vocab]
+
+
+class Greeter:
+    """Call tick() every audio chunk and heard(words) for each recognised phrase.
+    grammar() says which words the main loop's recogniser should listen for now:
+    "cmd" (see me / shut down), "name" (names_list) or "yesno"."""
+
+    def __init__(self, say):
+        self.say = say
+        self.mode = "idle"            # idle | learning | ask_name | confirm
+        self.t = 0.0                  # when the current mode started
+        self.far_since = self.close_since = None
+        self.last_prompt = 0.0
+        self.greeted = {}
+        self.candidate = None
+        self.tries = 0
+
+    def grammar(self):
+        return {"ask_name": "name", "confirm": "yesno"}.get(self.mode, "cmd")
+
+    def _set(self, mode):
+        self.mode, self.t = mode, time.time()
+
+    def _forget(self, why):
+        head_gate.cancel_enroll()
+        self.candidate, self.tries = None, 0
+        print(f"[greet] forgot the samples ({why})", flush=True)
+        self._set("idle")
+
+    def tick(self):
+        now = time.time()
+        s = head_gate.state
+        fresh = now - s["t"] < STALE_S
+        if self.mode == "idle":
+            if not (fresh and s["head"] is not None):
+                self.far_since = self.close_since = None
+                return
+            if s["name"]:
+                self.far_since = self.close_since = None
+                if now - self.greeted.get(s["name"], 0) > GREET_AGAIN_S:
+                    self.greeted[s["name"]] = now
+                    self.say(f"hello {s['name']}")
+                return
+            if s["face_w"] >= head_gate.REC_MIN_W:          # close enough to learn
+                self.close_since = self.close_since or now
+                if now - self.close_since >= LEARN_AFTER_S:
+                    head_gate.start_enroll("_new", autosave=False)
+                    self._set("learning")
+                    self.say("keep turning your head slowly")
+                return
+            self.close_since = None
+            self.far_since = self.far_since or now
+            if now - self.far_since >= UNKNOWN_FAR_S and now - self.last_prompt > PROMPT_AGAIN_S:
+                self.last_prompt = now
+                self.say("hello. come closer, put your face at camera level, "
+                         "and turn it from side to side")
+        elif self.mode == "learning":
+            if head_gate.enroll["ready"] is not None:
+                if not names_list():
+                    self.say("I do not know any names yet. ask a grown up to add yours")
+                    self._forget("no names list")
+                    return
+                self.tries = 0
+                self._set("ask_name")
+                self.say("I recognize your face. what is your name?")
+            elif now - self.t > LEARN_TIMEOUT_S:
+                self.say("I lost your face. come back closer")
+                self._forget("learning timed out")
+        elif self.mode in ("ask_name", "confirm") and now - self.t > ANSWER_S:
+            self._retry()
+
+    def _retry(self):
+        self.tries += 1
+        if self.tries >= 2:
+            self.say("sorry, I did not get your name. ask a grown up to help")
+            self._forget("no confirmed name")
+        else:
+            self._set("ask_name")
+            self.say("please tell me your name again")
+
+    def heard(self, words):
+        if self.mode == "ask_name":
+            names = [w for w in words if w in names_list()]
+            if names:
+                self.candidate = names[0]
+                self._set("confirm")
+                self.say(f"did you say {self.candidate}?")
+        elif self.mode == "confirm":
+            if "yes" in words:
+                path = head_gate.save_samples(self.candidate, head_gate.enroll["ready"])
+                print(f"[greet] saved {path}", flush=True)
+                head_gate.enroll["ready"] = None
+                self.greeted[self.candidate] = time.time()
+                self.say(f"nice to meet you {self.candidate}")
+                self.candidate, self.tries = None, 0
+                self._set("idle")
+            elif "no" in words:
+                self._retry()

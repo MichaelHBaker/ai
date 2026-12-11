@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Say "see me" and the robot answers out loud: "yes, 24 inches" or
-"no" with the reason. For trying the head gate at different distances without a screen.
+"""The robot's voice program: greets people, answers "see me", powers off on request.
+
+- Greets on its own (greeter.py): an unknown face is asked to come closer and turn its
+  head, learned, asked its name; a known face gets "hello NAME".
+- "see me" -> "yes, 24 inches" / "yes, NAME, 4 feet" / "no" + why.
 
 Touches no motor GPIO, does not use the Hailo. Run through the wrapper:
 
@@ -36,6 +39,7 @@ import numpy as np
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
 import cam_detect
+import greeter
 import head_gate
 import voice_bottle as vb
 
@@ -105,12 +109,21 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     SetLogLevel(-1)
-    rec = KaldiRecognizer(Model(vb.MODEL_DIR), vb.RATE,
-                          json.dumps([QUESTION, SHUTDOWN, "[unk]"]))
+    model = Model(vb.MODEL_DIR)
+    names = greeter.names_list()
+    unknown = greeter.check_names(vb.MODEL_DIR)
+    print(f"names: {', '.join(names) or '(none - add them to ' + greeter.NAMES_FILE + ')'}"
+          + (f"   NOT in the speech model, cannot be heard: {', '.join(unknown)}"
+             if unknown else ""), flush=True)
+    recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps([QUESTION, SHUTDOWN, "[unk]"])),
+            "yesno": KaldiRecognizer(model, vb.RATE, json.dumps(["yes", "no", "[unk]"])),
+            "name": None}
+    greet = greeter.Greeter(vb.say)
+    rec_names = None
     mic = subprocess.Popen(["arecord", "-q", "-D", vb.MIC, "-f", "S16_LE", "-r",
                             str(vb.RATE), "-c", "1", "-t", "raw"], stdout=subprocess.PIPE)
     vb.say("ready")
-    rec.Reset()
+    active = None
     print(f'Say: "{QUESTION}", or "{SHUTDOWN}" twice to power off  (max '
           f"{head_gate.MAX_IN:.0f} in; stream at http://robot.local:{cam_detect.PORT}/; "
           f"Ctrl-C to quit)", flush=True)
@@ -120,9 +133,25 @@ def main():
             data = mic.stdout.read(vb.CHUNK)
             if not data:
                 sys.exit("microphone stream ended - check the mic device")
+            greet.tick()
+            g = greet.grammar()
+            if g == "name" and rec_names != greeter.names_list():   # names may change
+                rec_names = greeter.names_list()
+                recs["name"] = KaldiRecognizer(model, vb.RATE,
+                                               json.dumps(rec_names + ["[unk]"]))
+            if g != active:                  # new conversation step: start listening fresh
+                active = g
+                recs[g].Reset()
+            rec = recs[g]
             if not rec.AcceptWaveform(data):
                 continue
             text = json.loads(rec.Result()).get("text", "")
+            if g != "cmd":
+                if text and text != "[unk]":
+                    print(f"heard ({g}): {text}", flush=True)
+                    greet.heard(text.split())
+                    rec.Reset()
+                continue
             if SHUTDOWN in text:
                 print(f"heard: {text}", flush=True)
                 if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:

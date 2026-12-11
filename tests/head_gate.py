@@ -93,8 +93,12 @@ STATIC_TOL = 0.15               # "not moved": centre within max(10 px, this x f
 #   name: enrolled name of that face, or None (unknown, or too small to tell)
 #   face_w: its width in px in the right camera
 state = {"head": None, "reason": "starting", "t": 0.0, "name": None, "face_w": 0}
-# Enrollment in progress (set by start_enroll); loop() fills samples, saves, sets "done".
-enroll = {"name": None, "samples": [], "last": 0.0, "done": None}
+# Enrollment in progress (set by start_enroll); loop() fills samples. With autosave it saves
+# them as NAME and sets "done" = path; without (the voice greeting) it leaves the array in
+# "ready" and saves nothing until save_samples() is called with a confirmed name.
+enroll = {"name": None, "samples": [], "last": 0.0, "done": None, "ready": None,
+          "autosave": True}
+reload = {"now": False}         # set -> loop() reloads the gallery on its next frame
 
 
 def faces(det, img):
@@ -128,8 +132,27 @@ def identify(feat, gallery, rec):
     return (best if best_score >= MATCH else None), best_score
 
 
-def start_enroll(name):
-    enroll.update(name=name.lower(), samples=[], last=0.0, done=None)
+def start_enroll(name, autosave=True):
+    enroll.update(name=name.lower(), samples=[], last=0.0, done=None, ready=None,
+                  autosave=autosave)
+
+
+def cancel_enroll():
+    enroll.update(name=None, samples=[], ready=None)
+
+
+def save_samples(name, samples):
+    """Save (or ADD to) NAME's samples in ~/faces/NAME.npy and reload the gallery."""
+    import numpy as np
+    os.makedirs(FACES_DIR, mode=0o700, exist_ok=True)
+    os.chmod(FACES_DIR, 0o700)
+    path = os.path.join(FACES_DIR, f"{name.lower()}.npy")
+    arr = np.asarray(samples, dtype=np.float32)
+    if os.path.isfile(path):
+        arr = np.concatenate([np.load(path), arr])
+    np.save(path, arr)
+    reload["now"] = True
+    return path
 
 
 def _enroll_step(feat, w, now):
@@ -140,11 +163,12 @@ def _enroll_step(feat, w, now):
     enroll["last"] = now
     print(f"  sample {len(enroll['samples'])}/{ENROLL_SAMPLES}  (face {w} px)", flush=True)
     if len(enroll["samples"]) >= ENROLL_SAMPLES:
-        os.makedirs(FACES_DIR, mode=0o700, exist_ok=True)
-        os.chmod(FACES_DIR, 0o700)
-        path = os.path.join(FACES_DIR, f"{enroll['name']}.npy")
-        np.save(path, np.array(enroll["samples"], dtype=np.float32))
-        enroll.update(name=None, done=path)
+        arr = np.array(enroll["samples"], dtype=np.float32)
+        if enroll["autosave"]:
+            enroll["done"] = save_samples(enroll["name"], arr)
+        else:
+            enroll["ready"] = arr
+        enroll.update(name=None, samples=[])
 
 
 class StillFilter:
@@ -277,6 +301,9 @@ def loop(cams, d0, stop, quiet):
     filters = {0: StillFilter(), 1: StillFilter()}
     last = 0.0
     while not stop.is_set():
+        if reload["now"]:
+            reload["now"] = False
+            gallery = load_gallery()
         dets, still, imgs, rows = {}, {}, {}, {}
         for i in (0, 1):
             imgs[i] = grab(cams[i])
@@ -293,8 +320,6 @@ def loop(cams, d0, stop, quiet):
                 feat = rec.feature(rec.alignCrop(imgs[REC_CAM], rows[REC_CAM][rb]))
                 if enroll["name"]:
                     _enroll_step(feat, face_w, time.time())
-                    if enroll["done"]:
-                        gallery = load_gallery()
                 elif gallery:
                     name, score = identify(feat, gallery, rec)
                     reason += f", best match {score:.2f}"
