@@ -1,7 +1,7 @@
 # Open items — work in progress
 
 Read at the start of every session. Update as items close; delete closed items.
-Last updated: 2026-12-03.
+Last updated: 2026-12-11.
 
 ## 1. GPIO pull-downs are lost when a script exits (CLOSED Dec 2 — software fix, risk accepted)
 
@@ -128,6 +128,29 @@ Lessons:
 - Boxes cut off by the frame edge give nonsense disparity — skipped.
 - The datasheet focal length (546 px) was wrong; always calibrate against taped distances.
 
+## 2c. Power: battery lost to over-discharge, no low-voltage protection (OPEN)
+
+- Dec 4 2026: the Zeee 3S 5200 mAh pack read 0.76 / 1.26 / 0.82 V per cell (2.875 V total)
+  and the charger refused it ("CELL ERROR VOLTAGE INVALID"). Retired — taped, for recycling.
+  Replaced by the same Zeee pack (Amazon); in use from Dec 11.
+- Why it went so low: nothing in the power chain cuts off. The Pi stack draws ~0.8-1.1 A
+  from the pack (8-12 W) whenever it is on, i.e. ~15-20 %/hour, empty in ~5-6 h; driving
+  60 m used only ~2-4 %. The buck keeps converting far below 3.0 V/cell. Cause of the
+  final drain-to-zero (rocker left on? a path around the rocker?) NOT FOUND.
+- Owner's rule from Dec 11: battery goes on the charger after every session (unplug the
+  T-plug). Budget ~4 h of Pi time per charge.
+- Options not yet done: LiPo voltage alarm on the balance lead (~$7, link was given);
+  inline low-voltage cutoff on a T-plug adapter (20 A+, must work down to 9 V); bench
+  supply (Jesverty SPS-3010 + female T-plug lead) for desk work. With the rocker OFF the
+  bench supply's ammeter should read 0.00 A — anything else is the leak.
+- 5 V rail baseline (`vcgencmd pmic_read_adc EXT5V_V`): battery via buck 4.82-4.84 V idle,
+  4.73 V with both cameras + Hailo; USB-C 5.11-5.13 V. Battery boot left `throttled=0x50000`
+  (under-voltage + throttling occurred once since boot, not ongoing; under load still
+  no "now" bits). Watch it; if `get_throttled` ever ends in 5, find the loss (meter at
+  buck VOUT vs pin 2-6 and pin 4-34).
+- USB-C desk power works (cameras + Hailo, 0x0) ONLY with the buck's 5 V leads pulled
+  from both splitter blocks and taped: the buck output would otherwise be back-fed.
+
 ## 2b. Recognise people, then take commands from them (IN PROGRESS — owner's goal)
 
 Plan: (1) Hailo finds "person" — done; (2) face recognition on the CPU (OpenCV YuNet +
@@ -139,7 +162,22 @@ often faster than the 10H for LLMs anyway).
   floor; a standing adult's face is out of frame until ~90 in away (seen at 40 in: shins).
 - Face data is biometric: `~/faces` on the Pi only (mode 700), never in git; enroll only
   people who agree.
-- NEXT STEP: download the models on the Pi, then check OpenCV >= 4.8:
+- Dec 5 CHANGE OF PLAN (owner): no recognition for now. Goal: the owner's 3- and 5-year-old
+  grand-nephews stand across a room, say "see me"; if the robot answers yes they can say
+  "come" and it drives to them.
+- `tests/head_gate.py` (face DETECTION only, nothing stored): YuNet on the CPU on both
+  cameras' full 1280x720 frames; a "head" = a moving face matched in both cameras within
+  MAX_IN. Lessons: Hailo "person" boxes failed (box top always cut off at camera height
+  ~4 in); the Hailo-10H card has no face model (scrfd/personface are 8L only); painted
+  faces on the wall count as faces -> faces still for 3 s are ignored; the two cameras
+  differ ~50 px vertically (one pitched ~4 deg; range unaffected) -> DY_OFFSET.
+- `tests/head_voice.py`: say "see me", it answers "yes, 32 inches" / "yes, 12 feet" / "no"
+  + why (range 25 ft). 32 in confirmed by tape. Speaker kept awake by an inaudible hum.
+- NEXT: test "see me" at 5/10/15/20 ft; then write "come" (Hailo person tracking, slow,
+  stop at a gap - proposed 3 ft, owner to confirm; stops on lost/time/travel; stop words
+  always live; small children's voices may not be understood by the Vosk small model, so
+  an adult says "stop").
+- (Old next step, for recognition later) download the models on the Pi, then check OpenCV >= 4.8:
       mkdir -p ~/models/face && cd ~/models/face && wget https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx && wget https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx && ls -l
       ~/ai/.venv/bin/python -c "import cv2; print(cv2.__version__)"
   (expect ~230 KB and ~37 MB; a few hundred bytes = failed download). Then
@@ -148,11 +186,10 @@ often faster than the 10H for LLMs anyway).
 Other options later: pose (`yolov8m_pose_h10`, follow-me), "what do you see?" spoken back
 with distances, sonars.
 
-## 3. Claude memory on the owner's PC blocks `git fetch` (OPEN — owner action)
+## 3. Claude memory on the owner's PC blocks `git fetch` (CLOSED Dec 5)
 
-A memory note on the PC says "never run git", so local sessions skip the fetch CLAUDE.md
-asks for. Fix: in a local session run `/memory`, or tell it "update your memory: reading git
-is fine; never commit or push unless I ask." CLAUDE.md now also states this explicitly.
+Memory note and CLAUDE.md updated: Claude fetches, and commits + pushes robot code itself
+(owner's standing OK), staging files by name only.
 
 ## 4. Housekeeping (owner action, low priority)
 
