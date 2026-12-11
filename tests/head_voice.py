@@ -15,7 +15,7 @@ setup from voice_bottle.py (devices found by name). Replies never contain a comm
 phrase, so the mic hearing the speaker cannot re-trigger anything.
 
 "shut down" twice within SHUTDOWN_WINDOW_S powers the Pi off (sudo systemctl poweroff);
-wait for the green LED to stop, then turn the rocker switch off. One "shut down" alone only
+wait for the Pi's LED to turn red (Pi 5: red = shut down), then turn the rocker off. One "shut down" alone only
 asks "say it again to power off" - so a stray one (or a child) cannot cut power.
 
 Runs at boot as the systemd service robot-voice (service/robot-voice.service, installed by
@@ -126,7 +126,7 @@ def main():
             if SHUTDOWN in text:
                 print(f"heard: {text}", flush=True)
                 if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:
-                    vb.say("powering off. when the green light stops, switch me off")
+                    vb.say("powering off. when the light turns red, switch me off")   # Pi 5 LED
                     power_off = True
                     break
                 shutdown_asked = time.time()
