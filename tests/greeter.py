@@ -75,6 +75,7 @@ class Greeter:
         self.far_since = self.close_since = None
         self.last_prompt = float("-inf")
         self.last_coach, self.coached = 0.0, 0
+        self.last_cannot = float("-inf")   # own timer: sharing last_prompt silenced it
         self.greeted = {}
         self.candidate = None
         self.tries = 0
@@ -148,8 +149,8 @@ class Greeter:
         missing = ("my face learning model is missing"
                    if not os.path.isfile(head_gate.REC_MODEL)
                    else "I do not know any names yet" if not names_list() else None)
-        if missing and now - self.last_prompt > PROMPT_AGAIN_S:
-            self.last_prompt = now
+        if missing and now - self.last_cannot > PROMPT_AGAIN_S:
+            self.last_cannot = now
             print(f"[greet] cannot learn: {missing}", flush=True)
             self.say(f"hello. {missing}. ask a grown up to help")
         return missing is None
