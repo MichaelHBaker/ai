@@ -7,17 +7,23 @@ Touches no motor GPIO, does not use the Hailo. Run through the wrapper:
     bash tests/run.sh tests/head_voice.py [MAX_IN]       (default 300 in = 25 ft)
 
 Stream with the face boxes still at http://robot.local:8000/. Ctrl-C to quit.
+Every "see me" also saves a snapshot: both cameras side by side (LEFT | RIGHT, boxes drawn)
+with the answer and the reason printed on it, to ~/captures/seeme_<time>.jpg on the Pi
+(mode 700, never in git: it shows people's faces). Delete with: rm -r ~/captures
 Uses head_gate.py (YuNet faces in both cameras + stereo range) and the mic/speaker/Vosk
 setup from voice_bottle.py (devices found by name). Replies never contain "see me", so
 the mic hearing the speaker cannot re-trigger the question.
 """
 import json
+import os
 import re
 import subprocess
 import sys
 import threading
 import time
 
+import cv2
+import numpy as np
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
 import cam_detect
@@ -26,6 +32,7 @@ import voice_bottle as vb
 
 QUESTION = "see me"
 STALE_S = 1.5        # a detection result older than this counts as "not looking"
+CAPTURES = os.path.expanduser("~/captures")
 
 
 def answer():
@@ -48,6 +55,25 @@ def answer():
     if "no face matched" in reason:
         return "no, only one camera sees a face. move to the middle"
     return "no, I do not see a face"
+
+
+def snapshot(cams, reply):
+    """Save LEFT | RIGHT (as the stream shows them) with the reply and reason on top."""
+    frames = [cv2.cvtColor(cams[i].capture_array("main"), cv2.COLOR_BGRA2BGR) for i in (1, 0)]
+    img = np.hstack(frames)
+    s = head_gate.state
+    lines = [f"{time.strftime('%H:%M:%S')}  said: {reply}",
+             f"head={'%.1f in' % s['head'] if s['head'] is not None else 'None'}  "
+             f"{s['reason']}"[:150]]
+    cv2.rectangle(img, (0, 0), (img.shape[1], 70), (0, 0, 0), -1)
+    for k, line in enumerate(lines):
+        cv2.putText(img, line, (10, 28 + 32 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                    (255, 255, 255), 2)
+    os.makedirs(CAPTURES, mode=0o700, exist_ok=True)
+    os.chmod(CAPTURES, 0o700)
+    path = os.path.join(CAPTURES, time.strftime("seeme_%Y%m%d_%H%M%S.jpg"))
+    cv2.imwrite(path, img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    print(f"  saved {path}", flush=True)
 
 
 def main():
@@ -80,7 +106,12 @@ def main():
                 continue
             s = head_gate.state
             print(f"heard: {text}   -> head={s['head']}  ({s['reason']})", flush=True)
-            vb.say(answer())
+            reply = answer()
+            try:
+                snapshot(handle[0], reply)
+            except Exception as e:                     # never let a snapshot stop the Q&A
+                print(f"  snapshot failed: {e}", flush=True)
+            vb.say(reply)
             rec.Reset()
     except KeyboardInterrupt:
         pass
