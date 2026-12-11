@@ -50,7 +50,8 @@ NEW_HOME = "start here"     # after carrying the robot: here is home now. Delibe
                             # "home" in it - a half-heard "new home" would DRIVE.
 PATH_FILE = os.path.expanduser("~/.robot_path.json")
 SPK_MODEL_DIR = os.path.expanduser("~/models/vosk-model-spk-0.4")   # voice prints
-PLAYER_ONLY = ("come", "home", "done")   # in play mode: player's voice only. NOT "start
+COME, GO_HOME = greeter.COME, greeter.GO_HOME
+PLAYER_ONLY = (COME, GO_HOME, "done")   # in play mode: player's voice only. NOT "start
 # here" (a grown-up carries the robot - owner, Dec 11 2026: kids must not pick it up) and
 # NOT the stop words: both work in any voice.
 
@@ -219,11 +220,11 @@ def main():
     # "home" and the stop words work in ANY mode (Dec 11 2026: "home" after "done playing"
     # was ignored); "come" only in play mode - it needs a player to go to.
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, "home", NEW_HOME, *STOP_WORDS, "[unk]"])),
+                [QUESTION, SHUTDOWN, GO_HOME, NEW_HOME, *STOP_WORDS, "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,
                                      json.dumps(greeter.YESNO_WORDS + ["[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, "done playing", "come", "home", NEW_HOME, *STOP_WORDS,
+                [QUESTION, SHUTDOWN, "done playing", COME, GO_HOME, NEW_HOME, *STOP_WORDS,
                  "[unk]"])),
             "name": None}
     spoke = {"now": False}
@@ -236,7 +237,7 @@ def main():
     print(f"voice prints: {'ON' if spk_model else 'OFF (no ' + SPK_MODEL_DIR + ')'}",
           flush=True)
     greeter.VOICE_ON["on"] = spk_model is not None
-    recs["voice"] = KaldiRecognizer(model, vb.RATE, json.dumps(["come", "home", "[unk]"]))
+    recs["voice"] = KaldiRecognizer(model, vb.RATE, json.dumps([COME, GO_HOME, "[unk]"]))
     for k in ("play", "voice"):
         if spk_model:
             recs[k].SetSpkModel(spk_model)
@@ -286,6 +287,8 @@ def main():
                 continue
             res = json.loads(rec.Result())
             text, spk = res.get("text", ""), res.get("spk")
+            if g == "voice":     # Dec 11 2026: the lesson heard NOTHING once - log everything
+                print(f"  voice result: {text!r} spk_frames {res.get('spk_frames')}", flush=True)
             words = text.split()
             if g == "play" and any(p in text for p in PLAYER_ONLY) and spk_model:
                 ok, score = greet.voice_check(spk)
@@ -309,10 +312,9 @@ def main():
                     greet_say("okay, this is my new home")
                 rec.Reset()
                 continue
-            if (g in ("play", "cmd") and "done" not in words
-                    and ("home" in words or (g == "play" and "come" in words))):
+            if g in ("play", "cmd") and (GO_HOME in text or (g == "play" and COME in text)):
                 print(f"heard (play): {text}", flush=True)
-                kind = "come" if "come" in words else "home"
+                kind = "come" if COME in text else "home"
                 if mover.busy():
                     print("  (already moving)", flush=True)
                 else:

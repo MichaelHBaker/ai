@@ -31,7 +31,7 @@
     VOICE (owner, Dec 11 2026: "current player only"): in play mode, commands count only
     in the PLAYER's voice, so a grown-up can say "come" while teaching without the robot
     moving. Stop words always work for anyone (head_voice.py). A player with no voice
-    print is taught one when play starts: "say, come" / "say, home", twice each - the same
+    print is taught one when play starts: "say, come to me" / "say, go home now", twice each - the same
     words later checked (text-dependent prints are far better for half-second words).
     Prints: ~/faces/NAME.voice.npy (Vosk x-vectors, Pi only, never in git).
 
@@ -65,7 +65,9 @@ LEARN_SAY_S = 20         # spoken estimate: 20 samples took 21 s in the first re
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
-VOICE_STEPS = ("come", "home", "come", "home")
+COME, GO_HOME = "come to me", "go home now"   # Dec 11 2026: one word ("come") is too
+                         # short for Vosk to make a voice print at all; 3 words give ~90 frames
+VOICE_STEPS = (COME, GO_HOME, COME, GO_HOME)
 VOICE_MATCH = 0.50       # cosine similarity to the best stored print; TUNE from the logged
                          # scores (owner's vs player's) - a starting guess
 VOICE_ADD = 0.70         # accepted with at least this: keep it as one more print
@@ -349,7 +351,7 @@ class Greeter:
     def heard(self, words, spk=None):
         if self.mode == "voice":
             want = VOICE_STEPS[self.vstep]
-            if want in words:
+            if want in " ".join(words):
                 if spk:
                     self.vsamples.append(spk)
                     self._voice_next()
