@@ -16,6 +16,9 @@
     a STANDING person walking toward the robot, or standing close with the body cut off at
     the top of the frame, and no face in view (head_gate.people, Hailo):
         "hello. please kneel down so I can see your face"   (at most every PROMPT_AGAIN_S)
+      ... unless that person was just recognised or met and has not left (someone - face
+      or body - in view with no gap over LEFT_S): then once "NAME, do you want to play
+      with me?" instead (owner, Dec 11 2026: standing up after meeting it got "kneel").
 
 NAMES: Vosk can only pick out words it is told to expect, so names come from a list:
 ~/faces/names.txt, one name per line (Pi only, never in git), plus everyone already
@@ -46,6 +49,7 @@ LEARN_SAY_S = 20         # spoken estimate: 20 samples took 21 s in the first re
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
+LEFT_S = 5.0             # nobody (face or body) in view this long = the known person left
 
 
 def names_list():
@@ -81,7 +85,10 @@ class Greeter:
         self.last_prompt = float("-inf")
         self.last_coach, self.coached = 0.0, 0
         self.last_cannot = float("-inf")
-        self.last_kneel = float("-inf")   # own timer: sharing last_prompt silenced it
+        self.last_kneel = float("-inf")
+        self.known = None             # name of the person recognised/met and still here
+        self.asked_play = False
+        self.anyone_seen = 0.0   # own timer: sharing last_prompt silenced it
         self.greeted = {}
         self.candidate = None
         self.tries = 0
@@ -102,11 +109,27 @@ class Greeter:
         now = time.time()
         s = head_gate.state
         fresh = now - s["t"] < STALE_S
+        p = head_gate.people
+        body = bool(p["box"]) and now - p["t"] < STALE_S
+        if body or (fresh and s["head"] is not None):
+            self.anyone_seen = now
+        elif self.known and now - self.anyone_seen > LEFT_S:
+            print(f"[greet] {self.known} left", flush=True)
+            self.known, self.asked_play = None, False
+        if fresh and s["name"]:
+            if s["name"] != self.known:
+                self.asked_play = False
+            self.known = s["name"]
         if self.mode == "idle":
             if not (fresh and s["head"] is not None):
                 self.far_since = self.close_since = None
-                p = head_gate.people
-                if (p["box"] and now - p["t"] < STALE_S
+                if self.known:                  # the person we just met, standing up
+                    if body and not self.asked_play:
+                        self.asked_play = True
+                        print(f"[greet] {self.known} standing, no face -> play?", flush=True)
+                        self.say(f"{self.known}, do you want to play with me?")
+                    return
+                if (body
                         and (p["approach"] or p["standing_close"])
                         and now - self.last_kneel > PROMPT_AGAIN_S):
                     self.last_kneel = now
@@ -192,6 +215,7 @@ class Greeter:
                 print(f"[greet] saved {path}", flush=True)
                 head_gate.enroll["ready"] = None
                 self.greeted[self.candidate] = time.time()
+                self.known, self.asked_play = self.candidate, False
                 self.say(f"nice to meet you {self.candidate}")
                 self.candidate, self.tries = None, 0
                 self._set("idle")
