@@ -41,7 +41,8 @@ def answer():
         return "sorry, my cameras are not running"
     if s["head"] is not None:
         z = s["head"]
-        return f"yes, {z:.0f} inches" if z < 60 else f"yes, {z / 12:.0f} feet"
+        who = f"{s['name']}, " if s.get("name") else ""
+        return f"yes, {who}{z:.0f} inches" if z < 60 else f"yes, {who}{z / 12:.0f} feet"
     reason = s["reason"]
     m = re.search(r"too far (\d+)in", reason)
     if m:

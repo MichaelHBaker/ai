@@ -4,6 +4,18 @@
 Touches no motor GPIO and does not use the Hailo. Run through the wrapper:
 
     bash tests/run.sh tests/head_gate.py [MAX_IN]        (default 40 in)
+    bash tests/run.sh tests/head_gate.py enroll NAME     learn NAME's face, save, exit
+    bash tests/run.sh tests/head_gate.py list            who is enrolled
+
+ENROLL: the person kneels ~3 ft in front of the robot, looks at it and turns their head a
+little; nobody else in view. 20 samples from the RIGHT camera (the sharper, better-aimed
+one) taken 0.4 s apart while they are a HEAD (both cameras, moving). Faces are stored as
+128-number SFace features in ~/faces/NAME.npy (mode 700, Pi only, NEVER in git: biometric
+data, and enrolled people may be children - get their parents' OK). Delete one person:
+rm ~/faces/NAME.npy ; everyone: rm -r ~/faces
+RECOGNITION: each HEAD whose right-camera face is >= REC_MIN_W px wide (~4-6 ft) is
+compared with every enrolled sample (cosine); >= MATCH names it. Smaller faces are still
+detected and ranged, just not named.
 
 Prints one line per check (every PERIOD s):
     HEAD 23.5        a face is in both cameras, 23.5 in from the lenses
@@ -47,6 +59,13 @@ import cam_detect   # MJPEG server, box drawing, detections dict
 import stereo_range
 
 DET_MODEL = os.path.expanduser("~/models/face/face_detection_yunet_2023mar.onnx")
+REC_MODEL = os.path.expanduser("~/models/face/face_recognition_sface_2021dec.onnx")
+FACES_DIR = os.path.expanduser("~/faces")
+MATCH = 0.363                   # OpenCV's recommended SFace cosine threshold
+REC_MIN_W = 70                  # px (1280-wide frame): smaller faces are not named
+ENROLL_SAMPLES = 20
+ENROLL_GAP_S = 0.4
+REC_CAM = 0                     # RIGHT camera: sharper and not tilted (Dec 11 2026)
 MAX_IN = 40.0
 MAIN = cam_detect.SIZE          # 1280x720: stereo calibration is in these pixels
 PAD = 6                         # boxes are drawn this far OUTSIDE the face, because
@@ -71,16 +90,61 @@ STATIC_TOL = 0.15               # "not moved": centre within max(10 px, this x f
 #   head: inches to the nearest qualifying face, or None
 #   reason: why not, when head is None ("faces L1 R0: ...")
 #   t: time.time() of that result
-state = {"head": None, "reason": "starting", "t": 0.0}
+#   name: enrolled name of that face, or None (unknown, or too small to tell)
+#   face_w: its width in px in the right camera
+state = {"head": None, "reason": "starting", "t": 0.0, "name": None, "face_w": 0}
+# Enrollment in progress (set by start_enroll); loop() fills samples, saves, sets "done".
+enroll = {"name": None, "samples": [], "last": 0.0, "done": None}
 
 
 def faces(det, img):
+    """-> ([(label, score, box)], {box: raw YuNet row}); the row (box + 5 landmarks) is
+    what SFace's alignCrop needs."""
     _, found = det.detect(img)
-    out = []
+    out, rows = [], {}
     for f in [] if found is None else found:
         x, y, w, h = (float(v) for v in f[:4])
-        out.append(("face", float(f[-1]), (int(x), int(y), int(x + w), int(y + h))))
-    return out
+        box = (int(x), int(y), int(x + w), int(y + h))
+        out.append(("face", float(f[-1]), box))
+        rows[box] = f
+    return out, rows
+
+
+def load_gallery():
+    import glob
+    import numpy as np
+    return {os.path.splitext(os.path.basename(p))[0]: np.load(p)
+            for p in sorted(glob.glob(os.path.join(FACES_DIR, "*.npy")))}
+
+
+def identify(feat, gallery, rec):
+    """(name or None, best cosine score) against every enrolled sample."""
+    best, best_score = None, 0.0
+    for name, feats in gallery.items():
+        score = max(rec.match(feat, f.reshape(1, -1), cv2.FaceRecognizerSF_FR_COSINE)
+                    for f in feats)
+        if score > best_score:
+            best, best_score = name, score
+    return (best if best_score >= MATCH else None), best_score
+
+
+def start_enroll(name):
+    enroll.update(name=name.lower(), samples=[], last=0.0, done=None)
+
+
+def _enroll_step(feat, w, now):
+    import numpy as np
+    if w < REC_MIN_W or now - enroll["last"] < ENROLL_GAP_S:
+        return
+    enroll["samples"].append(feat.flatten())
+    enroll["last"] = now
+    print(f"  sample {len(enroll['samples'])}/{ENROLL_SAMPLES}  (face {w} px)", flush=True)
+    if len(enroll["samples"]) >= ENROLL_SAMPLES:
+        os.makedirs(FACES_DIR, mode=0o700, exist_ok=True)
+        os.chmod(FACES_DIR, 0o700)
+        path = os.path.join(FACES_DIR, f"{enroll['name']}.npy")
+        np.save(path, np.array(enroll["samples"], dtype=np.float32))
+        enroll.update(name=None, done=path)
 
 
 class StillFilter:
@@ -208,21 +272,37 @@ def grab(cam):
 
 def loop(cams, d0, stop, quiet):
     det = cv2.FaceDetectorYN.create(DET_MODEL, "", MAIN, DET_SCORE)
+    rec = cv2.FaceRecognizerSF.create(REC_MODEL, "") if os.path.isfile(REC_MODEL) else None
+    gallery = load_gallery() if rec else {}
     filters = {0: StillFilter(), 1: StillFilter()}
     last = 0.0
     while not stop.is_set():
-        dets, still = {}, {}
+        dets, still, imgs, rows = {}, {}, {}, {}
         for i in (0, 1):
-            dets[i], still[i] = filters[i].split(faces(det, grab(cams[i])), time.time())
+            imgs[i] = grab(cams[i])
+            found, rows[i] = faces(det, imgs[i])
+            dets[i], still[i] = filters[i].split(found, time.time())
         best, reason = check(dets, d0, len(still[0]) + len(still[1]))
+        name, face_w = None, 0
         if best:
             z_in, li, ri = best
             lb, rb = dets[1][li][2], dets[0][ri][2]
             reason = f"dy {(lb[1] + lb[3]) / 2 - (rb[1] + rb[3]) / 2:+.0f}"   # signed offset
+            face_w = rb[2] - rb[0]
+            if rec and face_w >= REC_MIN_W and (gallery or enroll["name"]):
+                feat = rec.feature(rec.alignCrop(imgs[REC_CAM], rows[REC_CAM][rb]))
+                if enroll["name"]:
+                    _enroll_step(feat, face_w, time.time())
+                    if enroll["done"]:
+                        gallery = load_gallery()
+                elif gallery:
+                    name, score = identify(feat, gallery, rec)
+                    reason += f", best match {score:.2f}"
             for side, idx in ((1, li), (0, ri)):
                 _, s, box = dets[side][idx]
-                dets[side][idx] = (f"HEAD {z_in:.0f}in", s, box)
-        state.update(head=best[0] if best else None, reason=reason, t=time.time())
+                dets[side][idx] = (f"HEAD {name + ' ' if name else ''}{z_in:.0f}in", s, box)
+        state.update(head=best[0] if best else None, reason=reason, t=time.time(),
+                     name=name, face_w=face_w)
         cam_detect.detections.update(                 # drawn on the stream
             {i: dets[i] + [("still", s, b) for _, s, b in still[i]] for i in (0, 1)})
         if not quiet and time.time() - last >= PERIOD:
@@ -274,8 +354,36 @@ def shutdown(handle):
 
 def main():
     global MAX_IN
-    if len(sys.argv) > 1:
-        MAX_IN = float(sys.argv[1])
+    args = sys.argv[1:]
+    if args and args[0] == "list":
+        g = load_gallery()
+        print("\n".join(f"{n}: {len(f)} samples" for n, f in g.items()) or "nobody enrolled")
+        return
+    if args and args[0] == "enroll":
+        if len(args) < 2 or not args[1].isalpha():
+            sys.exit("usage: head_gate.py enroll NAME   (letters only)")
+        if not os.path.isfile(REC_MODEL):
+            sys.exit(f"missing model: {REC_MODEL}")
+        MAX_IN = 120.0
+        start_enroll(args[1])
+        handle = start(quiet=True)
+        print(f"ENROLL {args[1].lower()}: kneel ~3 ft in front of the robot, look at it, "
+              f"turn your head a little. Nobody else in view. "
+              f"Watch http://robot.local:{cam_detect.PORT}/", flush=True)
+        threading.Thread(target=cam_detect.Server(("", cam_detect.PORT),
+                                                  cam_detect.Handler).serve_forever,
+                         daemon=True).start()
+        try:
+            while not enroll["done"]:
+                time.sleep(0.2)
+            print(f"\nENROLLED -> {enroll['done']}", flush=True)
+        except KeyboardInterrupt:
+            print("\nenroll cancelled, nothing saved", flush=True)
+        finally:
+            shutdown(handle)
+        return
+    if args:
+        MAX_IN = float(args[0])
     handle = start()
     print(f"Head gate: face in both cameras, <= {MAX_IN:.0f} in. "
           f"Stream at http://robot.local:{cam_detect.PORT}/ (Ctrl-C to stop)", flush=True)
