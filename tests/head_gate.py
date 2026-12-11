@@ -111,7 +111,8 @@ PERSON_PERIOD = 0.2
 APPROACH_S = 2.0
 APPROACH_GROW = 1.3
 STAND_TOP_PX = 8
-people = {"on": False, "t": 0.0, "box": None, "approach": False, "standing_close": False}
+people = {"on": False, "t": 0.0, "box": None, "approach": False, "standing_close": False,
+          "who": None}               # who: player's name in play mode (set by greeter)
 
 
 def faces(det, img):
@@ -362,7 +363,8 @@ def loop(cams, d0, stop, quiet):
                      name=name, face_w=face_w)
         drawn = {i: dets[i] + [("still", s, b) for _, s, b in still[i]] for i in (0, 1)}
         if people["box"] and time.time() - people["t"] < 1.0:
-            tag = ("approaching" if people["approach"]
+            tag = (people["who"] or "") if people["who"] else (
+                   "approaching" if people["approach"]
                    else "standing" if people["standing_close"] else "")
             drawn[0] = drawn[0] + [(f"person {tag}", 0, people["box"])]
         cam_detect.detections.update(drawn)           # drawn on the stream

@@ -82,12 +82,15 @@ def speaker():
     return SPEAKER
 
 
-def say(text):
+def say(text, wpm=None, gap=None):
+    """Speak text. wpm: words per minute (default SPEECH_WPM); gap: extra pause between
+    words in 10 ms units (espeak -g), for instructions a small child must repeat."""
     print(f"[say] {text}", flush=True)
     with SPEAKER_LOCK:
         dev = speaker()
         if dev and shutil.which("espeak-ng"):
-            subprocess.run(f'espeak-ng -s {SPEECH_WPM} --stdout "{text}" | aplay -q -D {dev}',
+            subprocess.run(f'espeak-ng -s {wpm or SPEECH_WPM} -g {gap or 0} --stdout "{text}" '
+                           f'| aplay -q -D {dev}',
                            shell=True, check=False)
         elif not dev:
             print("  (speaker NOT FOUND - press its button)", flush=True)

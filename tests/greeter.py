@@ -19,10 +19,15 @@
       ... unless that person was just recognised or met and has not left (someone - face
       or body - in view with no gap over LEFT_S): then once "NAME, do you want to play
       with me?" instead (owner, Dec 11 2026: standing up after meeting it got "kneel").
-        "yes" -> PLAY mode: "yay. let's play. say done playing when you are finished".
-        Stays in play mode (no greeting/kneel prompts; "see me" and "shut down" still
-        work) until "done playing" -> "thank you for playing, NAME". "no" or no answer in
-        ANSWER_S -> "okay, maybe later".  (owner, Dec 11 2026)
+        "yes" -> PLAY mode: "yay. let's play." then, SLOWLY (PLAY_WPM, word gaps),
+        "when you are finished, say, done playing" (owner: at normal speed it could not be
+        understood). Stays in play mode (no greeting/kneel prompts; "see me" and "shut
+        down" still work) until "done playing" -> "thank you for playing, NAME". "no" or
+        no answer in ANSWER_S -> "okay, maybe later".  (owner, Dec 11 2026)
+        In play mode the biggest person box (legs) IS the player - no face needed: it is
+        labelled NAME on the stream, "see me" answers from it, and if it is gone LOST_S
+        "NAME, where did you go?" ... back -> "there you are, NAME".
+        Assumes one person in view: with two, the bigger (nearer) box is "the player".
 
 NAMES: Vosk can only pick out words it is told to expect, so names come from a list:
 ~/faces/names.txt, one name per line (Pi only, never in git), plus everyone already
@@ -35,6 +40,7 @@ disk only after a name has been said AND confirmed with "yes". Owner's decision 
 Prompts never contain a word the active grammar listens for (the mic hears the speaker):
 asking for a name says no name; "did you say NAME?" is answered with a yes/no grammar.
 """
+import math
 import os
 import time
 
@@ -53,6 +59,9 @@ LEARN_SAY_S = 20         # spoken estimate: 20 samples took 21 s in the first re
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
+PLAY_WPM, PLAY_GAP = 100, 12     # slow, with 120 ms between words
+LOST_S = 3.0             # in play: no person box this long -> "where did you go?"
+F_PX = 720               # px focal length, 1280-wide frame (stereo fit ~711-722); bearing only
 LEFT_S = 5.0             # nobody (face or body) in view this long = the known person left
 
 
@@ -93,7 +102,8 @@ class Greeter:
         self.known = None             # name of the person recognised/met and still here
         self.asked_play = False
         self.anyone_seen = 0.0
-        self.player = None   # own timer: sharing last_prompt silenced it
+        self.player = None
+        self.lost_said = False   # own timer: sharing last_prompt silenced it
         self.greeted = {}
         self.candidate = None
         self.tries = 0
@@ -104,6 +114,17 @@ class Greeter:
 
     def _set(self, mode):
         self.mode, self.t = mode, time.time()
+        head_gate.people["who"] = self.player if mode == "play" else None
+        self.lost_said = False
+
+    def player_seen(self):
+        """In play mode: (name, degrees right of straight ahead) of the player's body, or None."""
+        p = head_gate.people
+        if self.mode != "play" or not p["box"] or time.time() - p["t"] >= STALE_S:
+            return None
+        x0, _, x1, _ = p["box"]
+        cx = (x0 + x1) / 2 - head_gate.MAIN[0] / 2
+        return self.player, math.degrees(math.atan2(cx, F_PX))
 
     def _forget(self, why):
         head_gate.cancel_enroll()
@@ -126,6 +147,16 @@ class Greeter:
             if s["name"] != self.known:
                 self.asked_play = False
             self.known = s["name"]
+        if self.mode == "play":
+            if body:
+                self.play_seen = now
+                if self.lost_said:
+                    self.lost_said = False
+                    self.say(f"there you are, {self.player}")
+            elif not self.lost_said and now - getattr(self, "play_seen", now) > LOST_S:
+                self.lost_said = True
+                self.say(f"{self.player}, where did you go?")
+            return
         if self.mode == "idle":
             if not (fresh and s["head"] is not None):
                 self.far_since = self.close_since = None
@@ -221,7 +252,10 @@ class Greeter:
             if "yes" in words:
                 print(f"[greet] PLAY with {self.player}", flush=True)
                 self._set("play")
-                self.say("yay. let's play. say done playing when you are finished")
+                self.play_seen = time.time()
+                self.say("yay. let's play.")
+                self.say("when you are finished, say, done playing.",
+                         wpm=PLAY_WPM, gap=PLAY_GAP)
             elif "no" in words:
                 self._play_no()
         elif self.mode == "play":

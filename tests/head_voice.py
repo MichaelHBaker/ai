@@ -51,7 +51,7 @@ SHUTDOWN = "shut down"
 SHUTDOWN_WINDOW_S = 10
 
 
-def answer():
+def answer(greet=None):
     s = head_gate.state
     if time.time() - s["t"] > STALE_S:
         return "sorry, my cameras are not running"
@@ -59,6 +59,14 @@ def answer():
         z = s["head"]
         who = f"{s['name']}, " if s.get("name") else ""
         return f"yes, {who}{z:.0f} inches" if z < 60 else f"yes, {who}{z / 12:.0f} feet"
+    seen = greet.player_seen() if greet else None      # play mode: legs are enough
+    if seen:
+        name, deg = seen
+        where = ("straight ahead" if abs(deg) < 8
+                 else f"on my {'right' if deg > 0 else 'left'}")
+        return f"yes, {name}, I see your legs, {where}"
+    if greet and greet.mode == "play":
+        return f"no, {greet.player}, I cannot see you"
     reason = s["reason"]
     m = re.search(r"too far (\d+)in", reason)
     if m:
@@ -123,8 +131,8 @@ def main():
             "name": None}
     spoke = {"now": False}
 
-    def greet_say(text):
-        vb.say(text)
+    def greet_say(text, **kw):
+        vb.say(text, **kw)
         spoke["now"] = True
 
     greet = greeter.Greeter(greet_say)
@@ -190,7 +198,7 @@ def main():
                 continue
             s = head_gate.state
             print(f"heard: {text}   -> head={s['head']}  ({s['reason']})", flush=True)
-            reply = answer()
+            reply = answer(greet)
             try:
                 snapshot(handle[0], reply)
             except Exception as e:                     # never let a snapshot stop the Q&A
