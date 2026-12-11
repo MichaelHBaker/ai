@@ -192,10 +192,16 @@ often faster than the 10H for LLMs anyway).
   you" + "closer"/"a little closer"; close -> "look me right in the eye" + "now slowly turn
   your head" (20 samples, ~20 s, in memory only); "what is your name?" -> "did you say
   NAME?" -> yes -> saved ~/faces/NAME.npy; known face -> "hello NAME"; that person
-  standing up -> "NAME, do you want to play with me?" (answer not handled yet).
+  standing up -> "NAME, do you want to play with me?" -> yes (yeah/sure/okay) -> PLAY
+  mode until "done playing": the biggest person box (legs) is the player - "see me"
+  answers "I see your legs, on my left/straight ahead/on my right", "where did you go?" /
+  "there you are". Verified Dec 11 at all positions after LETTERBOXING the Hailo input
+  (squashed 16:9 -> square scored legs 0.35-0.83, letterboxed 0.82-0.94; threshold 0.35).
+  Assumes one person in view. Play mode does nothing yet - next: what to play.
   Names must be listed in ~/faces/names.txt (Pi only). SFace model downloaded Dec 11
   (correct URL has /face_recognition_sface/ folder). Owner enrolled as michael.
-- NEXT: decide what "yes" to "play with me" does (e.g. "come"); write "come" (Hailo person tracking, slow,
+- NEXT: decide what happens in play mode (e.g. "come" = drive to the player's legs and
+  stop at a gap, owner to confirm 3 ft); write it (Hailo person tracking, slow,
   stop at a gap - proposed 3 ft, owner to confirm; stops on lost/time/travel; stop words
   always live; small children's voices may not be understood by the Vosk small model, so
   an adult says "stop").
