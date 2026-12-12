@@ -58,12 +58,18 @@ MAX_M = 4.0
 MAX_S = 40
 # chase (kids' catch game, owner Dec 11 2026): approach the legs, wait until they move,
 # go again - faster when they are far away.
-CHASE_MIN, CHASE_MAX = 0.22, 0.40    # duty near / far. MAX is a first guess: raise it
-CHASE_K = 0.006          # duty per inch beyond the stop distance   only after a floor test
+CHASE_MIN, CHASE_MAX = 0.22, 0.40    # duty near / far (MAX before any speed-up)
+# Owner, Dec 12 2026: "speed up instead of saying you are too fast, and slow on approach".
+SLOW_IN = 48.0           # nearer than this: slow down in a straight line to CHASE_MIN at
+                         # HANDOFF_IN (was: still ~0.37 at 40 in)
+BOOST_STEP, BOOST_MAX = 0.05, 0.15   # not closing in -> top speed +0.05, up to 0.55
+                                     # (set_side caps at 0.6). Untested above 0.40.
+BOOST_EVERY_S, CLOSING_IN = 2.0, 6.0   # check every 2 s of driving: closed < 6 in -> boost
 RAMP = 0.8               # duty per second: no jerks
 MOVED_IN = 8.0           # caught -> chase again once the feet are this much farther away
 CAUGHT_PAUSE_S = 3.0     # head start after "got you"
-GO_MAX_M, GO_MAX_S = 3.0, 15     # one chase longer than this: give up, wait ("too fast").
+GO_MAX_M, GO_MAX_S = 6.0, 30     # one chase longer than this: give up, wait ("too fast").
+# Only after the speed-up is used up - a safety stop now, not the normal end.
 # Counts FORWARD driving only (Dec 12 2026: turning and searching counted too - spin wheel
 # travel and look pauses - and it said "you are too fast for me!" 5 times in 4 minutes).
 GAME_MAX_M = 60.0
@@ -299,6 +305,7 @@ def chase():
     def go_now(why):
         st["go"] = (time.time(), total["m"], fwd())
         st["drive_s"] = 0.0
+        st.update(boost=0.0, boost_t=0.0, boost_feet=None)
         print(f"  GO ({why}): bearing {target['bearing']:+.1f}  "
               f"feet {target['feet']:.0f} in", flush=True)
 
@@ -439,8 +446,20 @@ def chase():
             elif feet <= HANDOFF_IN and abs(b) < SPIN_END_DEG:
                 st.update(state="blind", blind_to=fwd() + (feet - STOP_LENS_IN) * IN)
             else:
-                want = max(CHASE_MIN, min(CHASE_MAX, CHASE_MIN + CHASE_K
-                                          * (min(feet, 120) - STOP_LENS_IN)))
+                # speed up while not closing in (every BOOST_EVERY_S of driving)
+                if st.get("boost_feet") is None:
+                    st.update(boost_feet=feet, boost_t=st["drive_s"])
+                elif st["drive_s"] - st["boost_t"] >= BOOST_EVERY_S:
+                    if st["boost_feet"] - feet < CLOSING_IN and st["boost"] < BOOST_MAX:
+                        st["boost"] = min(BOOST_MAX, st["boost"] + BOOST_STEP)
+                        print(f"  not catching up ({st['boost_feet']:.0f} -> {feet:.0f} in)"
+                              f" - top speed {CHASE_MAX + st['boost']:.2f}", flush=True)
+                    st.update(boost_feet=feet, boost_t=st["drive_s"])
+                top = CHASE_MAX + st.get("boost", 0.0)
+                # full speed beyond SLOW_IN, then down in a straight line to CHASE_MIN at
+                # HANDOFF_IN (blind finish from there)
+                frac = (feet - HANDOFF_IN) / (SLOW_IN - HANDOFF_IN)
+                want = CHASE_MIN + (top - CHASE_MIN) * max(0.0, min(1.0, frac))
                 cur = max(CHASE_MIN, min(want, cur + RAMP * dt)) if want > cur else want
                 turn = max(-TURN_MAX, min(TURN_MAX, KT * b))
                 set_side("L", cur + turn)
