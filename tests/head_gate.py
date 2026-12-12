@@ -339,6 +339,22 @@ def feet_in(box):
     return FEET_K / (row - FEET_V0)
 
 
+def count_people(found):
+    """Sure person boxes, with side-by-side boxes whose feet are on the same row merged:
+    Dec 11 2026 one person close up was counted as 2 (each leg its own box) and asked
+    "do you want to play too?". Two kids shoulder to shoulder count as one - acceptable."""
+    boxes = sorted(b for sc, b in found if sc >= SURE_SCORE)
+    groups = []
+    for b in boxes:
+        g = groups[-1] if groups else None
+        if g and b[0] - g[2] < 0.3 * max(b[2] - b[0], g[2] - g[0]) \
+                and abs(b[3] - g[3]) < 0.1 * MAIN[1]:
+            groups[-1] = (min(g[0], b[0]), min(g[1], b[1]), max(g[2], b[2]), max(g[3], b[3]))
+        else:
+            groups.append(b)
+    return len(groups)
+
+
 def person_loop(hailo, cam, stop, model_wh):
     hist = []                                     # (t, area) of the biggest person box
     while not stop.is_set():
@@ -355,7 +371,7 @@ def person_loop(hailo, cam, stop, model_wh):
         approach = len(hist) >= 3 and hist[-1][1] >= APPROACH_GROW * min(a for _, a in hist)
         standing = box is not None and box[1] <= STAND_TOP_PX and box[3] - box[1] >= MAIN[1] / 2
         people.update(t=now, box=box, approach=approach, standing_close=standing,
-                      score=score, n=sum(1 for sc, _ in found if sc >= SURE_SCORE))
+                      score=score, n=count_people(found))
         time.sleep(PERSON_PERIOD)
 
 

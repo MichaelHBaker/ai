@@ -100,7 +100,8 @@ class Mover:
     def _feed(self, proc):
         while proc.poll() is None:
             seen = self.greet.player_seen()
-            msg = (f"P {seen[1]:.1f} {head_gate.feet_in(head_gate.people['box']):.1f}"
+            pp = head_gate.people           # + when the picture was taken (chase: fresh only)
+            msg = (f"P {seen[1]:.1f} {head_gate.feet_in(pp['box']):.1f} {pp['t']:.3f}"
                    if seen else "N")
             try:
                 proc.stdin.write(msg + "\n")

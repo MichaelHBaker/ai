@@ -389,7 +389,9 @@ class Greeter:
                     print(f"[kids] {n} people -> play too?", flush=True)
                     self.too_ask = now
                     self.say("hi! do you want to play too?", wpm=PLAY_WPM, gap=PLAY_GAP)
-            elif n < self.n_play:             # someone left (not just a missed frame)
+            elif 0 < n < self.n_play:         # someone left (not just a missed frame; n = 0
+                # is "nobody in view" - Dec 11 2026 that dropped the count to 0, and the
+                # player coming back got "do you want to play too?")
                 self.more_since = None
                 self.fewer_since = self.fewer_since or now
                 if now - self.fewer_since >= LEFT_S:

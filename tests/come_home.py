@@ -5,7 +5,7 @@
 DRIVES ALL FOUR MOTORS. Started by head_voice.py as a CHILD process (never by hand while
 the robot-voice service runs): the parent owns the cameras, so it feeds the target on
 stdin, ~10 lines/s:
-    P <bearing_deg> <feet_in>     player's legs: bearing (+ = robot right) and lens-to-feet
+    P <bearing_deg> <feet_in> [t] player's legs (t: time.time() the picture was taken): bearing (+ = robot right) and lens-to-feet
                                   distance in inches from the feet row (head_gate.feet_in)
     N                             no player in view
 The parent sends SIGINT for "stop" and pulls PWM pins 12/13/18/19 down after this exits
@@ -75,6 +75,15 @@ MOVED_IN = 8.0           # caught -> chase again once the feet are this much far
 CAUGHT_PAUSE_S = 3.0     # head start after "got you"
 GO_MAX_M, GO_MAX_S = 3.0, 15     # one chase longer than this: give up, wait ("too fast")
 GAME_MAX_M = 60.0
+FRESH_S = 0.5            # only a picture this new moves the robot
+DEG_PER_M = 320.0        # spin: degrees of robot turn per metre of wheel travel (first
+                         # guess; learned from every turn pulse, logged as "deg/m")
+PULSE_FRAC = 0.8         # turn this fraction of the bearing per pulse (no overshoot)
+SETTLE_S = 0.15          # after a pulse: only pictures taken this long after the stop
+LOOK_S = 0.8             # no legs this long after a pulse: not in view
+EDGE_DEG = 22.0          # lost at more than this off centre = left the view at the side
+SEARCH_DEG = 35.0        # search pulse size ...
+SEARCH_MAX = 10          # ... at most this many (~a full turn)
 
 # --- motors ----------------------------------------------------------------------------
 counts, pwm_by, dir_by, devices = {}, {}, {}, []
@@ -170,8 +179,11 @@ def reader():
         parts = line.split()
         now = time.time()
         target["t"] = now
-        if parts and parts[0] == "P" and len(parts) == 3:
-            target.update(seen=now, bearing=float(parts[1]), feet=float(parts[2]))
+        if parts and parts[0] == "P" and len(parts) in (3, 4):
+            # 4th field: when the picture was taken (same clock) - the parent repeats the
+            # last detection at 10 Hz, so arrival time is not picture time
+            target.update(seen=float(parts[3]) if len(parts) == 4 else now,
+                          bearing=float(parts[1]), feet=float(parts[2]))
 
 
 def finish(why):
@@ -243,20 +255,67 @@ def come():
 def chase():
     """Kids' catch game: wait -> (legs moved away or sideways) go -> caught -> wait ...
     Prints EVENT caught / EVENT tired for the parent to speak. Never exits on its own
-    except for safety (parent silent, GAME_MAX_M); the parent stops it with SIGINT."""
+    except for safety (parent silent, GAME_MAX_M); the parent stops it with SIGINT.
+
+    TURNING is pulse-and-look (Dec 11 2026 floor test: a continuous spin ran ~100 deg/s on
+    camera views up to 2 s old, overshot, and lost the player): spin an encoder-measured
+    amount (deg_per_m, learned from each pulse), stop, wait for a picture taken AFTER the
+    stop, decide again. Legs lost near the edge of the view -> SEARCH: pulses toward the
+    side they left by. Only FRESH pictures (FRESH_S) move the robot."""
     threading.Thread(target=reader, daemon=True).start()
-    state, cur, spin = "wait", 0.0, False
-    paused_until, last_log, last_t = 0.0, 0.0, time.time()
-    go = blind_to = None
+    st = {"state": "wait", "paused_until": 0.0, "go": None, "blind_to": 0.0,
+          "pulse": None, "look_after": 0.0, "search_n": 0, "searched": True}
+    cur, last_log, last_t = 0.0, 0.0, time.time()
+    rate = {"deg_per_m": DEG_PER_M}
+    last_b = {"b": 0.0, "prev": 0.0, "t": 0.0}    # last FRESH bearings: which way they went
+
+    def fwd():
+        return (travel["L"] + travel["R"]) / 2
 
     def caught(kind):
-        nonlocal state, paused_until
         all_off()
-        state, paused_until = "wait", time.time() + CAUGHT_PAUSE_S
-        moved = (travel["L"] + travel["R"]) / 2 - go[2] if go else 0.0
-        if kind != "caught" or moved > 0.05:      # no "got you" for a mere turn on the spot
+        st.update(state="wait", paused_until=time.time() + CAUGHT_PAUSE_S)
+        moved = fwd() - st["go"][2] if st["go"] else 0.0
+        if kind != "caught" or moved > 0.15:      # no "got you" for a turn on the spot
             print(f"EVENT {kind}", flush=True)
-        print(f"  {kind.upper()} after {moved:.2f} m", flush=True)
+        print(f"  {kind.upper()} after {moved:.2f} m forward", flush=True)
+
+    def start_pulse(deg, why):
+        """Spin toward + (right) or - (left) by about deg, then look."""
+        goal = max(0.02, PULSE_FRAC * abs(deg) / rate["deg_per_m"])
+        st.update(state="turn", pulse=(1 if deg > 0 else -1, goal, dict(travel), deg))
+        print(f"  {why}: pulse {deg:+.0f} deg ({goal * 100:.0f} cm of wheel)", flush=True)
+
+    def go_now(why):
+        st["go"] = (time.time(), total["m"], fwd())
+        print(f"  GO ({why}): bearing {target['bearing']:+.1f}  "
+              f"feet {target['feet']:.0f} in", flush=True)
+
+    def decide(b, feet):
+        """After a look (fresh picture, robot still): turn more, track, or caught."""
+        if abs(b) > SPIN_END_DEG:
+            start_pulse(b, "turn")
+        elif feet <= STOP_LENS_IN:
+            caught("caught")
+        else:
+            st["state"] = "track"
+
+    def lost_side():
+        """Legs gone: if they were near the edge of the view, search toward that side;
+        else wait where we are (they may come back in front)."""
+        st["searched"] = True
+        # where they were heading: close up a running kid crosses the view between two
+        # pictures (sim, Dec 11 2026), so extrapolate one picture ahead
+        ahead = last_b["b"] + (last_b["b"] - last_b["prev"])
+        if abs(ahead) > EDGE_DEG:
+            last_b["b"] = ahead
+            st["go"] = (time.time(), total["m"], fwd())      # search gets its own time
+            st["search_n"] = 1
+            print(f"  lost them at {last_b['b']:+.0f} deg - searching that way", flush=True)
+            start_pulse(SEARCH_DEG * (1 if last_b["b"] > 0 else -1), "search")
+        else:
+            st["state"] = "wait"
+            print("  lost the legs - waiting", flush=True)
 
     while True:
         now = time.time()
@@ -264,68 +323,104 @@ def chase():
         odometry()
         if len(path) > 2000:
             path.clear()                 # chase is never replayed by "home"
-        fwd = (travel["L"] + travel["R"]) / 2
         if target["t"] and now - target["t"] > STALE_S:
             return finish("stale")
         if total["m"] > GAME_MAX_M:
             return finish("max_travel")
-        seen = target["bearing"] is not None and now - target["seen"] <= LOST_S
         b, feet = target["bearing"], target["feet"]
+        age = now - target["seen"] if b is not None else 99.0
+        fresh = age <= FRESH_S
+        if fresh and target["seen"] != last_b["t"]:      # a new picture
+            last_b.update(prev=last_b["b"], b=b, t=target["seen"])
+            st["searched"] = False
+        state = st["state"]
+        if state in ("track", "turn", "look", "blind") and st["go"] and (
+                now - st["go"][0] > GO_MAX_S or total["m"] - st["go"][1] > GO_MAX_M):
+            caught("tired")
+            continue
+
         if state == "blind":
-            if fwd >= blind_to:
+            if fwd() >= st["blind_to"]:
                 caught("caught")
             else:
                 set_side("L", CHASE_MIN)
                 set_side("R", CHASE_MIN)
-            time.sleep(0.02)
-            continue
-        if state == "wait":
+        elif state == "turn":
+            s, goal, base, deg = st["pulse"]
+            done = (abs(travel["L"] - base["L"]) + abs(travel["R"] - base["R"])) / 2
+            if done >= goal:
+                all_off()
+                st.update(state="look", look_after=now + SETTLE_S,
+                          pulse=(s, goal, base, deg, done))
+            else:
+                set_side("L", s * SPIN_DUTY)
+                set_side("R", -s * SPIN_DUTY)
+        elif state == "look":
+            all_off()
+            s, goal, base, deg, done = st["pulse"]
+            if b is not None and target["seen"] > st["look_after"]:     # picture after stop
+                if not st["search_n"] and done > 0.02 and abs(deg) > 15:
+                    turned = deg - b                  # how far the view actually moved
+                    if 0.3 < turned / deg < 2.0:
+                        est = abs(turned) / done
+                        rate["deg_per_m"] = max(120, min(700, 0.5 * rate["deg_per_m"]
+                                                         + 0.5 * est))
+                        print(f"  turned {turned:+.0f} deg in {done * 100:.0f} cm -> "
+                              f"{rate['deg_per_m']:.0f} deg/m", flush=True)
+                if st["search_n"]:
+                    print(f"  FOUND after {st['search_n']} search pulses", flush=True)
+                    st["search_n"] = 0
+                    go_now("found")
+                decide(b, feet)
+            elif now - st["look_after"] > LOOK_S:      # nothing in view after the pulse
+                if st["search_n"] >= SEARCH_MAX:
+                    print("  search gave up - waiting", flush=True)
+                    st.update(state="wait", search_n=0, searched=True)
+                else:
+                    st["search_n"] += 1
+                    start_pulse(SEARCH_DEG * (1 if last_b["b"] > 0 else -1), "search")
+        elif state == "track":
+            if age > LOST_S:
+                all_off()
+                cur = 0.0
+                lost_side()
+            elif not fresh:
+                all_off()                        # old picture: hold still, wait for a new one
+                cur = 0.0
+            elif feet <= STOP_LENS_IN:           # 0 = feet below the frame: very close
+                caught("caught")
+            elif abs(b) > SPIN_START_DEG:
+                all_off()
+                cur = 0.0
+                start_pulse(b, "turn")
+            elif feet <= HANDOFF_IN and abs(b) < SPIN_END_DEG:
+                st.update(state="blind", blind_to=fwd() + (feet - STOP_LENS_IN) * IN)
+            else:
+                want = max(CHASE_MIN, min(CHASE_MAX, CHASE_MIN + CHASE_K
+                                          * (min(feet, 120) - STOP_LENS_IN)))
+                cur = max(CHASE_MIN, min(want, cur + RAMP * dt)) if want > cur else want
+                turn = max(-TURN_MAX, min(TURN_MAX, KT * b))
+                set_side("L", cur + turn)
+                set_side("R", cur - turn)
+        else:                                    # wait
             all_off()
             cur = 0.0
-            if seen and now >= paused_until and (
-                    feet >= STOP_LENS_IN + MOVED_IN or abs(b) > SPIN_START_DEG):
-                state, spin = "go", abs(b) > SPIN_START_DEG
-                go = (now, total["m"], fwd)
-                print(f"  GO: bearing {b:+.1f}  feet {feet:.0f} in", flush=True)
-            time.sleep(0.05)
-            continue
-        # state == "go"
-        if not seen:
-            all_off()
-            state = "wait"
-            print("  lost the legs - waiting", flush=True)
-            continue
-        if now - go[0] > GO_MAX_S or total["m"] - go[1] > GO_MAX_M:
-            caught("tired")
-            continue
-        if feet <= STOP_LENS_IN:                 # 0 = feet below the frame: very close
-            caught("caught")
-            continue
-        if feet <= HANDOFF_IN and not spin and abs(b) < SPIN_END_DEG:
-            blind_to = fwd + (feet - STOP_LENS_IN) * IN
-            state = "blind"
-            continue
-        if not spin and abs(b) > SPIN_START_DEG:
-            spin = True
-        elif spin and abs(b) < SPIN_END_DEG:
-            spin = False
-        if spin:
-            cur = 0.0
-            s = 1 if b > 0 else -1
-            set_side("L", s * SPIN_DUTY)
-            set_side("R", -s * SPIN_DUTY)
-        else:
-            want = max(CHASE_MIN, min(CHASE_MAX,
-                                      CHASE_MIN + CHASE_K * (min(feet, 120) - STOP_LENS_IN)))
-            cur = max(CHASE_MIN, min(want, cur + RAMP * dt)) if want > cur else want
-            turn = max(-TURN_MAX, min(TURN_MAX, KT * b))
-            set_side("L", cur + turn)
-            set_side("R", cur - turn)
-        if now - last_log > 0.5:
+            if now < st["paused_until"]:
+                pass
+            elif fresh and (feet >= STOP_LENS_IN + MOVED_IN or abs(b) > SPIN_START_DEG):
+                go_now("moved")
+                if abs(b) > SPIN_START_DEG:
+                    start_pulse(b, "turn")
+                else:
+                    st["state"] = "track"
+            elif age > LOST_S and not st["searched"]:
+                lost_side()
+        if now - last_log > 0.5 and st["state"] in ("track", "blind"):
             last_log = now
-            print(f"  {'spin' if spin else 'track'} bearing {b:+5.1f}  feet {feet:5.1f} in  "
+            print(f"  {st['state']} bearing {b:+5.1f}  feet {feet:5.1f} in  age {age:.2f} s  "
                   f"duty {cur:.2f}  travel {total['m']:.2f} m", flush=True)
         time.sleep(0.02)
+
 
 
 def primitives(p):
