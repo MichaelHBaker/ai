@@ -1,7 +1,7 @@
 # Open items — work in progress
 
 Read at the start of every session. Update as items close; delete closed items.
-Last updated: 2026-12-11.
+Last updated: 2026-12-12.
 
 ## 1. GPIO pull-downs are lost when a script exits (CLOSED Dec 2 — software fix, risk accepted)
 
@@ -200,11 +200,8 @@ often faster than the 10H for LLMs anyway).
   Assumes one person in view. Play mode does nothing yet - next: what to play.
   Names must be listed in ~/faces/names.txt (Pi only). SFace model downloaded Dec 11
   (correct URL has /face_recognition_sface/ folder). Owner enrolled as michael.
-- NEXT: decide what happens in play mode (e.g. "come" = drive to the player's legs and
-  stop at a gap, owner to confirm 3 ft); write it (Hailo person tracking, slow,
-  stop at a gap - proposed 3 ft, owner to confirm; stops on lost/time/travel; stop words
-  always live; small children's voices may not be understood by the Vosk small model, so
-  an adult says "stop").
+- Dec 11-12: the face greeting is OFF (`greeter.KIDS = True`): see 2d, the kids' catch
+  game, which uses no faces or voice prints. The face code is still there (KIDS = False).
 - (Old next step, for recognition later) download the models on the Pi, then check OpenCV >= 4.8:
       mkdir -p ~/models/face && cd ~/models/face && wget https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx && wget https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx && ls -l
       ~/ai/.venv/bin/python -c "import cv2; print(cv2.__version__)"
@@ -213,6 +210,50 @@ often faster than the 10H for LLMs anyway).
 
 Other options later: pose (`yolov8m_pose_h10`, follow-me), "what do you see?" spoken back
 with distances, sonars.
+
+## 2d. Kids' catch game (Dec 11-12 2026 — working, owner: "felt good")
+
+How it runs now (`tests/head_voice.py` + `tests/greeter.py` + `tests/drive.py`, in the
+robot-voice service):
+- Start-up: "hi! I am Robbie." + "we can play if you say, let's play". It asks nothing
+  on its own any more (no "do you want to play?", no "play too?").
+- "let's play" (or "play with me") -> "yay! I am going to catch you!" -> chases the
+  nearest legs (Hailo person, score >= 0.5), stops ~1 ft from the toes ("got you! run
+  away!"), waits 3 s and until the legs move away, goes again.
+- Ends on "stop playing" / "done playing" / "all done" / "stop" (any voice), or nobody
+  seen for 30 s ("bye bye. come back soon"). "shut down" twice works in every mode.
+- Turning is pulse-and-look (learned deg/m ~175-380); legs lost at the edge -> search
+  pulses that way, a search pulse stops as soon as legs show up.
+- Speed: full speed beyond 48 in, slowing in a straight line to 0.22 at 24 in, blind
+  finish on the encoders. Not closing in -> top speed +0.05 every 2 s, 0.40 up to 0.55
+  (reached 0.50 on Dec 12, felt good). "you are too fast for me!" only after 30 s / 6 m
+  of forward driving.
+- Stuck: driving forward with the wheels hardly turning, OR 3 turn pulses that barely
+  move the view, OR a pulse that cannot finish in 2 s -> back off 8 cm, "oops! something
+  is in my way".
+
+Removed Dec 12 (owner), all in git history:
+- Camera obstacle detection (Hailo non-person objects + the stereo floor check,
+  `tests/floor_check.py`, up to 257ac5f): it stopped the chase for far or imaginary
+  things. `~/ai/tests/floor_cal.npy` is still on the Pi, unused.
+- Everything "home": "go home now", "start here", the saved path `~/.robot_path.json` and
+  the path replay. `come_home.py` is now `drive.py` (come + chase).
+
+Open:
+- **No obstacle sensing at all** now - it runs into things (it hit a mirror Dec 11) and
+  only reacts after contact. Sonars (item 2, step 5) are the obvious next step.
+- **The Pi's journal is lost at every reboot** (no persistent journal), so a crash
+  before a reboot leaves no log. Fix on the Pi, once:
+      sudo mkdir -p /var/log/journal
+      sudo systemctl restart systemd-journald
+- Mic peak reads 32767 (clipping; AGC on, gain at max) - not acted on. Words are
+  sometimes misheard ("stop playing" -> "stop i", "go home now" from nothing).
+- Top speed 0.55 has never been reached; watch it the first time, with kids around.
+- Untested: "come to me" (face-greeting mode only, KIDS = False).
+
+Deploying (owner OK Dec 12): `bash service/install.sh` added a sudoers rule for
+`systemctl restart|start|stop robot-voice`, so Claude pulls and restarts over ssh - only
+after checking the log shows no game running (see CLAUDE.md).
 
 ## 3. Claude memory on the owner's PC blocks `git fetch` (CLOSED Dec 5)
 
