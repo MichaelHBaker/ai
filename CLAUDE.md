@@ -85,7 +85,8 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 
 ## Operating sequence (Dec 11 2026)
 1. Rocker ON, press the speaker's button (it cannot be woken from software).
-2. The `robot-voice` service starts `tests/head_voice.py` at boot; it says "ready".
+2. The `robot-voice` service starts `tests/head_voice.py` at boot; it says "hi! I am
+   Robbie. we can play if you say, let's play" ("ready" with greeter.KIDS off).
 3. "see me" -> "yes, 12 feet" / "yes, NAME, 4 feet" / "no ..."
 4. "shut down" twice -> Pi powers off; LED turns solid red; rocker OFF; battery to charger.
 The service owns the cameras and mic: `sudo systemctl stop robot-voice` before any other

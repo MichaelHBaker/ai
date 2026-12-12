@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The robot's voice program: greets people, answers "see me", powers off on request.
 
-- greeter.KIDS (default, Dec 11 2026): "play with me" -> a game of catch (come_home.py
+- greeter.KIDS (default, Dec 11 2026): starts with "hi! I am Robbie. we can play if you
+  say, let's play". "let's play" (or "play with me") -> a game of catch (come_home.py
   chase). "stop playing" / "done playing" / stop words end it, any voice.
 
 - Greets on its own (greeter.py): an unknown face is asked to come closer and turn its
@@ -49,7 +50,8 @@ import voice_bottle as vb
 
 QUESTION = "see me"
 STOP_WORDS = ("stop", "halt", "freeze")
-PLAY = "play with me"       # kids mode: starts the catch game (Dec 12 2026)
+PLAY = ("let's play", "play with me")   # kids mode: start the catch game (Dec 12 2026;
+                            # "let's" checked in the Vosk vocabulary on the Pi)
 END_PLAY = ("stop playing", "done playing", "all done", "i am done", "finished")
 NEW_HOME = "start here"     # after carrying the robot: here is home now. Deliberately no
                             # "home" in it - a half-heard "new home" would DRIVE.
@@ -238,7 +240,7 @@ def main():
     # was ignored); "come" only in play mode - it needs a player to go to.
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
                 [QUESTION, SHUTDOWN, GO_HOME, NEW_HOME, *STOP_WORDS,
-                 *([PLAY] if greeter.KIDS else []), "[unk]"])),
+                 *(PLAY if greeter.KIDS else ()), "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,      # + shut down: works in ANY mode
                                      json.dumps(greeter.YESNO_WORDS + [SHUTDOWN, "[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
@@ -281,7 +283,11 @@ def main():
                 return
 
     threading.Thread(target=mic_reader, daemon=True).start()
-    vb.say("ready")
+    if greeter.KIDS:               # owner, Dec 12 2026: replaces "ready"
+        greet_say(f"hi! I am {greeter.ROBOT_NAME}.")
+        greet_say("we can play if you say, let's play")
+    else:
+        greet_say("ready")
     active = None
     print(f'Say: "{QUESTION}", or "{SHUTDOWN}" twice to power off  (max '
           f"{head_gate.MAX_IN:.0f} in; stream at http://robot.local:{cam_detect.PORT}/; "
@@ -377,7 +383,7 @@ def main():
                 greet.game_over("thank you for playing!")
                 rec.Reset()
                 continue
-            if g == "cmd" and greeter.KIDS and PLAY in text:
+            if g == "cmd" and greeter.KIDS and any(p in text for p in PLAY):
                 print(f"heard: {text} -> CATCH", flush=True)
                 greet.play_request()
                 rec.Reset()

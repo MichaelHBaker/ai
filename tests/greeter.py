@@ -4,7 +4,8 @@
 KIDS = True (owner, Dec 11 2026: "a more informal approach for young kids") replaces
 everything below with a game of CATCH - no faces, names or voice prints:
     It asks nothing on its own (owner, Dec 12 2026: "after ready it should just listen
-    for play with me"). "play with me" (any voice) starts the game:
+    for play with me"). At start-up: "hi! I am Robbie. we can play if you say, let's
+    play". "let's play" or "play with me" (any voice) starts the game:
     catch: "yay! I am going to catch you!" - come_home.py chase drives to the legs, stops
         ~1 ft from the toes ("got you! run away!"), waits for the legs to move away or
         sideways, chases again, faster when they are far. It always chases the NEAREST legs.
