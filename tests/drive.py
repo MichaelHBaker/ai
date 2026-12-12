@@ -80,6 +80,12 @@ SEARCH_MAX = 10          # ... at most this many (~a full turn)
 # STALL: driven forward but the wheels hardly turn = pushing against something.
 STALL_S, STALL_M = 0.5, 0.03     # less than STALL_M of wheel travel in STALL_S at drive duty
 BACK_M = 0.08            # then back off this much
+# STUCK TURNING (Dec 12 2026: wedged against something, it pulsed toward the player 11
+# times in 11 s - wheels turning, view not moving). Encoders count a slipping wheel, so
+# the CAMERA decides: a pulse that moved the view less than NO_TURN_FRAC of its size,
+# NO_TURN_N times in a row = stuck. A pulse that cannot finish in PULSE_MAX_S = stuck too.
+NO_TURN_FRAC, NO_TURN_N = 0.25, 3
+PULSE_MAX_S = 2.0
 
 # --- motors ----------------------------------------------------------------------------
 counts, pwm_by, dir_by, devices = {}, {}, {}, []
@@ -282,7 +288,8 @@ def chase():
     def start_pulse(deg, why):
         """Spin toward + (right) or - (left) by about deg, then look."""
         goal = max(0.02, PULSE_FRAC * abs(deg) / rate["deg_per_m"])
-        st.update(state="turn", pulse=(1 if deg > 0 else -1, goal, dict(travel), deg))
+        st.update(state="turn", pulse=(1 if deg > 0 else -1, goal, dict(travel), deg),
+                  turn_t=time.time())
         print(f"  {why}: pulse {deg:+.0f} deg ({goal * 100:.0f} cm of wheel)", flush=True)
 
     def go_now(why):
@@ -353,6 +360,13 @@ def chase():
         elif state == "turn":
             s, goal, base, deg = st["pulse"]
             done = (abs(travel["L"] - base["L"]) + abs(travel["R"] - base["R"])) / 2
+            if now - st["turn_t"] > PULSE_MAX_S:
+                print("  STUCK: turn pulse did not finish - backing off", flush=True)
+                all_off()
+                back_off()
+                st["no_turn"] = 0
+                caught("stuck")
+                continue
             if done >= goal:
                 all_off()
                 st.update(state="look", look_after=now + SETTLE_S,
@@ -366,6 +380,15 @@ def chase():
             if b is not None and target["seen"] > st["look_after"]:     # picture after stop
                 if not st["search_n"] and done > 0.02 and abs(deg) > 15:
                     turned = deg - b                  # how far the view actually moved
+                    st["no_turn"] = (st.get("no_turn", 0) + 1
+                                     if abs(turned) < NO_TURN_FRAC * abs(deg) else 0)
+                    if st["no_turn"] >= NO_TURN_N:
+                        print(f"  STUCK: {NO_TURN_N} turn pulses, view hardly moved - "
+                              "backing off", flush=True)
+                        st["no_turn"] = 0
+                        back_off()
+                        caught("stuck")
+                        continue
                     if 0.3 < turned / deg < 2.0:
                         est = abs(turned) / done
                         rate["deg_per_m"] = max(120, min(700, 0.5 * rate["deg_per_m"]
