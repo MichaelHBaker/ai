@@ -11,6 +11,16 @@ RULE=/etc/sudoers.d/robot-poweroff
 echo "michael ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff" | sudo tee "$RULE.tmp" >/dev/null
 sudo chmod 440 "$RULE.tmp"
 sudo visudo -cf "$RULE.tmp" && sudo mv "$RULE.tmp" "$RULE"
+# Owner, Dec 12 2026: let Claude deploy over ssh - restart / start / stop of THIS service
+# only (exact command lines; sudoers matches them literally).
+RULE=/etc/sudoers.d/robot-voice-restart
+printf '%s\n' \
+  "michael ALL=(root) NOPASSWD: /usr/bin/systemctl restart robot-voice" \
+  "michael ALL=(root) NOPASSWD: /usr/bin/systemctl start robot-voice" \
+  "michael ALL=(root) NOPASSWD: /usr/bin/systemctl stop robot-voice" \
+  | sudo tee "$RULE.tmp" >/dev/null
+sudo chmod 440 "$RULE.tmp"
+sudo visudo -cf "$RULE.tmp" && sudo mv "$RULE.tmp" "$RULE"
 
 sudo cp "$REPO/service/robot-voice.service" /etc/systemd/system/robot-voice.service
 sudo systemctl daemon-reload

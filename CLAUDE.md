@@ -91,8 +91,11 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 4. "shut down" twice -> Pi powers off; LED turns solid red; rocker OFF; battery to charger.
 The service owns the cameras and mic: `sudo systemctl stop robot-voice` before any other
 test (it starts again at the next boot). Logs: `journalctl -u robot-voice -f`.
-Install/update: `bash service/install.sh` (also adds a sudoers rule allowing only
-`systemctl poweroff` without a password).
+Install/update: `bash service/install.sh` (also adds sudoers rules allowing only
+`systemctl poweroff` and `systemctl restart|start|stop robot-voice` without a password).
+Claude deploys over ssh itself: `ssh robot 'cd ~/ai && git pull && sudo -n systemctl restart
+robot-voice'`. Never restart it by killing the process: a clean exit does NOT restart
+(Restart=on-failure) and leaves the service stopped.
 
 ## Bring-up checks (fresh Pi)
 - Raspberry Pi OS 64-bit (desktop image, Dec 2026), user `michael`, host `robot.local`,
