@@ -361,12 +361,11 @@ class Greeter:
                 print("[kids] legs -> play?", flush=True)
                 self.last_ask, self.tries = now, 0
                 self._set("kid_ask")
-                self.say(f"hi! my name is {ROBOT_NAME}. do you want to play?",
-                         wpm=PLAY_WPM, gap=PLAY_GAP)
+                self.say(f"hi! I am {ROBOT_NAME}. want to play?")   # 9 s slow: too long
         elif self.mode == "kid_ask" and self._waited(now) > ANSWER_S:
             if self.tries == 0:
                 self.tries = 1
-                self.say("do you want to play? say yes, or no", wpm=PLAY_WPM, gap=PLAY_GAP)
+                self.say("want to play? say yes, or no")
             else:
                 self.game_over("okay, maybe later")
         elif self.mode == "catch":

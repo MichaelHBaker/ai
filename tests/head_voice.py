@@ -279,6 +279,7 @@ def main():
           f"{head_gate.MAX_IN:.0f} in; stream at http://robot.local:{cam_detect.PORT}/; "
           f"Ctrl-C to quit)", flush=True)
     shutdown_asked, power_off = 0.0, False
+    diag_t, level = 0.0, 0
     try:
         while True:
             t_chunk, data = mic_q.get()
@@ -314,7 +315,20 @@ def main():
                 active = g
                 recs[g].Reset()
             rec = recs[g]
+            level = max(level, int(np.abs(np.frombuffer(data, dtype=np.int16)).max()))
+            if time.time() - diag_t >= 5 and g == "yesno":
+                # Dec 11 2026: "yes" twice, nothing at all recognised: is the loop behind
+                # the mic (lag), and does the mic hear anything (peak of 32767)?
+                print(f"  [mic] yesno: lag {time.time() - t_chunk:.2f} s, queue "
+                      f"{mic_q.qsize()}, peak {level}", flush=True)
+                diag_t, level = time.time(), 0
             if not rec.AcceptWaveform(data):
+                if g == "yesno":       # a yes/no needs no end-of-phrase pause: take the
+                    part = json.loads(rec.PartialResult()).get("partial", "")   # partial
+                    if set(part.split()) & set(greeter.YESNO_WORDS):
+                        print(f"heard (yesno, partial): {part}", flush=True)
+                        greet.heard(part.split())
+                        rec.Reset()
                 continue
             res = json.loads(rec.Result())
             text, spk = res.get("text", ""), res.get("spk")
