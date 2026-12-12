@@ -126,7 +126,9 @@ SURE_SCORE = 0.5                # counted as a person (n) / chased only above th
                                 # 0.25-0.4 false "person" by the couch was seen Dec 11 2026
 people = {"on": False, "t": 0.0, "box": None, "approach": False, "standing_close": False,
           "who": None,               # who: player's name in play mode (set by greeter)
-          "score": 0.0, "n": 0}      # biggest box's score; boxes scoring >= SURE_SCORE
+          "score": 0.0, "n": 0,      # biggest box's score; boxes scoring >= SURE_SCORE
+          "obstacles": []}           # [(label, box)] every NON-person object (chase avoids)
+OBSTACLE_SCORE = 0.4
 
 
 def faces(det, img):
@@ -317,14 +319,21 @@ def persons(hailo, img, model_wh):
     top = (mh - h) // 2
     canvas = np.zeros((mh, mw, 3), dtype=np.uint8)
     canvas[top:top + h, :w] = cv2.resize(img[:, :, :3], (w, h), interpolation=cv2.INTER_AREA)
-    out = []
-    for d in hailo.run(canvas)[0]:                # class 0 = person: [y0, x0, y1, x1, score]
-        if d[4] >= PERSON_SCORE:
+    out, obstacles = [], []
+    for cls, dets in enumerate(hailo.run(canvas)):  # per class: [y0, x0, y1, x1, score]
+        for d in dets:
+            if d[4] < (PERSON_SCORE if cls == 0 else OBSTACLE_SCORE):
+                continue
             y0, x0, y1, x1 = (float(v) for v in d[:4])
             box = (int(x0 * mw / scale), int((y0 * mh - top) / scale),
                    int(x1 * mw / scale), int((y1 * mh - top) / scale))
-            out.append((float(d[4]), tuple(max(0, min(v, lim)) for v, lim in
-                                            zip(box, (MAIN[0], MAIN[1]) * 2))))
+            box = tuple(max(0, min(v, lim)) for v, lim in zip(box, (MAIN[0], MAIN[1]) * 2))
+            if cls == 0:
+                out.append((float(d[4]), box))
+            else:          # chair, couch, table, toys ... (Dec 11 2026: chased into things)
+                obstacles.append((cam_detect.COCO[cls] if cls < len(cam_detect.COCO)
+                                  else str(cls), box))
+    people["obstacles"] = obstacles
     return out
 
 
@@ -347,8 +356,13 @@ def count_people(found):
     groups = []
     for b in boxes:
         g = groups[-1] if groups else None
-        if g and b[0] - g[2] < 0.3 * max(b[2] - b[0], g[2] - g[0]) \
-                and abs(b[3] - g[3]) < 0.1 * MAIN[1]:
+        ix = min(b[2], g[2]) - max(b[0], g[0]) if g else 0
+        iy = min(b[3], g[3]) - max(b[1], g[1]) if g else 0
+        small = min((b[2] - b[0]) * (b[3] - b[1]), (g[2] - g[0]) * (g[3] - g[1])) if g else 1
+        if g and ((b[0] - g[2] < 0.3 * max(b[2] - b[0], g[2] - g[0])
+                   and abs(b[3] - g[3]) < 0.1 * MAIN[1])
+                  or (ix > 0 and iy > 0 and ix * iy > 0.3 * small)):   # one box inside
+            # the other (a leg box within the body box: still "2 people" Dec 11 2026)
             groups[-1] = (min(g[0], b[0]), min(g[1], b[1]), max(g[2], b[2]), max(g[3], b[3]))
         else:
             groups.append(b)

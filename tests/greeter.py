@@ -97,7 +97,13 @@ ROBOT_NAME = "Robbie"
 LEGS_S = 1.0             # legs in view this long before asking (no flicker)
 ASK_AGAIN_S = 30         # "do you want to play?" at most this often
 GAME_LOST_S = 30         # nobody in view this long ends the game
+DONE_WORDS = {"done", "playing", "finished"}   # ends the game ("done playing", "all done")
 KID = "friend"           # what the player is called in kids mode ("yes, friend, I see ...")
+
+
+def bearing_of(x):
+    """Degrees right of straight ahead for an x pixel of the RIGHT camera's MAIN frame."""
+    return math.degrees(math.atan2(x - head_gate.MAIN[0] / 2, F_PX))
 
 
 def names_list():
@@ -361,11 +367,12 @@ class Greeter:
                 print("[kids] legs -> play?", flush=True)
                 self.last_ask, self.tries = now, 0
                 self._set("kid_ask")
-                self.say(f"hi! I am {ROBOT_NAME}. want to play?")   # 9 s slow: too long
+                self.say(f"hi! I am {ROBOT_NAME}.")       # two phrases: a pause between
+                self.say("do you want to play?")          # (owner); slow speech took 9 s
         elif self.mode == "kid_ask" and self._waited(now) > ANSWER_S:
             if self.tries == 0:
                 self.tries = 1
-                self.say("want to play? say yes, or no")
+                self.say("do you want to play? say yes, or no")
             else:
                 self.game_over("okay, maybe later")
         elif self.mode == "catch":
@@ -410,7 +417,8 @@ class Greeter:
 
     def game_over(self, text):
         """End the game (or the question): head_voice stops the Mover on want == "stop"."""
-        print(f"[kids] game over: {text}", flush=True)
+        if self.mode in ("kid_ask", "catch"):
+            print(f"[kids] game over: {text}", flush=True)
         if self.mode == "catch":
             self.want = "stop"
         self.last_ask = time.time()
@@ -422,6 +430,11 @@ class Greeter:
     def event(self, kind):
         """From the chase: caught them / could not catch them."""
         if self.mode != "catch":
+            return
+        if kind in ("blocked", "stuck"):
+            if time.time() - getattr(self, "last_blocked", 0) > 15:
+                self.last_blocked = time.time()
+                self.say("oops! something is in my way")
             return
         self.say("got you! run away!" if kind == "caught" else "you are too fast for me!")
 
@@ -458,7 +471,7 @@ class Greeter:
             elif NO & set(words):
                 self.game_over("okay, maybe later")
         elif self.mode == "catch":
-            if "done" in words:
+            if DONE_WORDS & set(words):
                 self.game_over("thank you for playing!")
             elif time.time() - self.too_ask < ANSWER_S + 5 and YES & set(words):
                 self.too_ask = float("-inf")

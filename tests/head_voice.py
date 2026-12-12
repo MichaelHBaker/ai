@@ -103,6 +103,10 @@ class Mover:
             pp = head_gate.people           # + when the picture was taken (chase: fresh only)
             msg = (f"P {seen[1]:.1f} {head_gate.feet_in(pp['box']):.1f} {pp['t']:.3f}"
                    if seen else "N")
+            obs = " ".join(                 # O <dist_in> <left_deg> <right_deg> ...
+                f"{head_gate.feet_in(b):.0f} {greeter.bearing_of(b[0]):.1f} "
+                f"{greeter.bearing_of(b[2]):.1f}" for _, b in pp["obstacles"])
+            msg += f"\nO {pp['t']:.3f} {obs}" if seen else ""
             try:
                 proc.stdin.write(msg + "\n")
                 proc.stdin.flush()
@@ -230,15 +234,15 @@ def main():
     # was ignored); "come" only in play mode - it needs a player to go to.
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
                 [QUESTION, SHUTDOWN, GO_HOME, NEW_HOME, *STOP_WORDS, "[unk]"])),
-            "yesno": KaldiRecognizer(model, vb.RATE,
-                                     json.dumps(greeter.YESNO_WORDS + ["[unk]"])),
+            "yesno": KaldiRecognizer(model, vb.RATE,      # + shut down: works in ANY mode
+                                     json.dumps(greeter.YESNO_WORDS + [SHUTDOWN, "[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
                 [QUESTION, SHUTDOWN, "done playing", COME, GO_HOME, NEW_HOME, *STOP_WORDS,
                  "[unk]"])),
             # kids' catch game: any voice; yes/no for "do you want to play too?"
             "catch": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, "done playing", *STOP_WORDS, *greeter.YESNO_WORDS,
-                 "[unk]"])),
+                [QUESTION, SHUTDOWN, "done playing", "all done", "i am done", "finished",
+                 *STOP_WORDS, *greeter.YESNO_WORDS, "[unk]"])),
             "name": None}
     spoke = {"until": 0.0}
 
@@ -345,14 +349,33 @@ def main():
                 if not ok:
                     rec.Reset()
                     continue
+            if SHUTDOWN in text:
+                print(f"heard: {text}", flush=True)
+                mover.stop()
+                # end the game / question NOW and ask nothing for a while: Dec 11 2026 the
+                # grammar switched right after "say it again" (game ending 3 s later;
+                # "want to play?" for legs in view) and the second "shut down" was lost
+                if greeter.KIDS:
+                    greet.game_over(None)
+                if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:
+                    greet_say("powering off. when the light turns red, switch me off")   # Pi 5 LED
+                    power_off = True
+                    break
+                shutdown_asked = time.time()
+                greet_say("say it again to power off")
+                rec.Reset()
+                continue
             if g == "catch" and any(w in words for w in STOP_WORDS):
                 print(f"heard: {text} -> STOP, game over", flush=True)
                 mover.stop()
                 greet.game_over("okay, I stopped")
                 rec.Reset()
                 continue
-            if g == "catch" and ("done" in words or set(words) & set(greeter.YESNO_WORDS)):
-                greet.heard(words)
+            if g == "catch" and (set(words) & greeter.DONE_WORDS or words == ["down"]
+                                 or set(words) & set(greeter.YESNO_WORDS)):
+                # Dec 11 2026: "done playing" came out as just 'down' - accept that too
+                # (a half-heard "shut down" ending the game is harmless)
+                greet.heard(["done"] if words == ["down"] else words)
                 rec.Reset()
                 continue
             if mover.busy() and any(w in words for w in STOP_WORDS):
@@ -389,17 +412,6 @@ def main():
                     print(f"heard ({g}): {text}" + (" [voice]" if spk else ""), flush=True)
                     greet.heard(text.split(), spk)
                     rec.Reset()
-                continue
-            if SHUTDOWN in text:
-                print(f"heard: {text}", flush=True)
-                mover.stop()
-                if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:
-                    greet_say("powering off. when the light turns red, switch me off")   # Pi 5 LED
-                    power_off = True
-                    break
-                shutdown_asked = time.time()
-                greet_say("say it again to power off")
-                rec.Reset()
                 continue
             if QUESTION not in text:
                 continue
