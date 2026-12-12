@@ -491,6 +491,19 @@ def chase():
                     st["state"] = "track"
             elif age > LOST_S and not st["searched"]:
                 lost_side()
+            if st["state"] == "wait" and now - last_log > 2.0:
+                # Dec 12 2026: "let's play" -> 22 s of waiting with nothing in the log
+                last_log = now
+                why = ("no fresh picture of legs" if not fresh else
+                       f"too close ({feet:.0f} in, goes at {STOP_LENS_IN + MOVED_IN:.0f})"
+                       if feet < STOP_LENS_IN + MOVED_IN and abs(b) <= SPIN_START_DEG else
+                       f"blocked: object {blocked(b, feet)}" if blocked(b, feet) else
+                       "pausing after a catch")
+                print(f"  waiting: {why}  (bearing {b if b is not None else 0:+.0f})",
+                      flush=True)
+                if why.startswith("blocked"):
+                    print("EVENT blocked", flush=True)   # parent: "oops! something is in
+                                                         # my way", at most every 15 s
         if now - last_log > 0.5 and st["state"] in ("track", "blind"):
             last_log = now
             print(f"  {st['state']} bearing {b:+5.1f}  feet {feet:5.1f} in  age {age:.2f} s  "
