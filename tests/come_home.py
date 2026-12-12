@@ -84,12 +84,9 @@ LOOK_S = 0.8             # no legs this long after a pulse: not in view
 EDGE_DEG = 22.0          # lost at more than this off centre = left the view at the side
 SEARCH_DEG = 35.0        # search pulse size ...
 SEARCH_MAX = 10          # ... at most this many (~a full turn)
-# OBSTACLES (Dec 11 2026: it ran into things chasing the legs). The parent sends every
-# non-person object the Hailo finds (chair, couch, table, toys ...) with its floor distance
-# (bottom row of its box, same fit as the feet) and its left/right edge bearings.
-HALF_W_IN = 9.0          # half the robot's width + margin: the corridor it drives through
-LOOK_AHEAD_IN = 36.0     # objects farther than this do not stop it (yet)
-OBST_FRESH_S = 0.6
+# No camera obstacle detection: the Hailo objects + stereo floor check (Dec 11-12 2026)
+# stopped it for things far away or not there at all; owner: "remove all the object
+# detection logic and we can start again". It is in git history (up to 257ac5f).
 # STALL: driven forward but the wheels hardly turn = pushing against something.
 STALL_S, STALL_M = 0.5, 0.03     # less than STALL_M of wheel travel in STALL_S at drive duty
 BACK_M = 0.08            # then back off this much
@@ -181,7 +178,6 @@ def save_path(p):
 
 # --- target from the parent --------------------------------------------------------------
 target = {"t": 0.0, "seen": 0.0, "bearing": None, "feet": None}
-obstacles = {"t": 0.0, "list": []}      # [(dist_in, left_deg, right_deg)]
 
 
 def reader():
@@ -189,11 +185,6 @@ def reader():
         parts = line.split()
         now = time.time()
         target["t"] = now
-        if parts and parts[0] == "O" and len(parts) >= 2:
-            v = [float(x) for x in parts[2:]]
-            obstacles.update(t=float(parts[1]),
-                             list=[tuple(v[i:i + 3]) for i in range(0, len(v) - 2, 3)])
-            continue
         if parts and parts[0] == "P" and len(parts) in (3, 4):
             # 4th field: when the picture was taken (same clock) - the parent repeats the
             # last detection at 10 Hz, so arrival time is not picture time
@@ -265,25 +256,6 @@ def come():
             print(f"  {mode:5s} bearing {b:+5.1f}  feet {feet:5.1f} in  "
                   f"travel {total['m']:.2f} m", flush=True)
         time.sleep(0.02)
-
-
-def blocked(b, feet):
-    """An object in the corridor toward bearing b, nearer than the player and LOOK_AHEAD_IN:
-    -> (label-free) description, else None."""
-    if time.time() - obstacles["t"] > OBST_FRESH_S:
-        return None
-    reach = LOOK_AHEAD_IN if feet in (0.0, 999.0) else min(LOOK_AHEAD_IN, feet - 4)
-    for d, a0, a1 in obstacles["list"]:
-        if d >= 999:                     # bottom above the horizon: not on the floor
-            continue
-        d = d or 12.0                    # bottom below the frame: very close
-        if d >= reach:
-            continue
-        x0 = d * math.sin(math.radians(a0 - b))
-        x1 = d * math.sin(math.radians(a1 - b))
-        if x0 < HALF_W_IN and x1 > -HALF_W_IN:
-            return f"{d:.0f} in at {a0:+.0f}..{a1:+.0f} deg"
-    return None
 
 
 def chase():
@@ -400,12 +372,6 @@ def chase():
             caught("tired")
             continue
 
-        if state in ("track", "blind") and b is not None:
-            why = blocked(b, feet)
-            if why:
-                print(f"  BLOCKED: object {why}", flush=True)
-                caught("blocked")
-                continue
         if state in ("track", "blind") and cur_driving(st, cur) and stalled(now):
             print("  STUCK: wheels driven but hardly turning - backing off", flush=True)
             all_off()
@@ -482,8 +448,7 @@ def chase():
             cur = 0.0
             if now < st["paused_until"]:
                 pass
-            elif fresh and (feet >= STOP_LENS_IN + MOVED_IN or abs(b) > SPIN_START_DEG) \
-                    and (abs(b) > SPIN_START_DEG or not blocked(b, feet)):
+            elif fresh and (feet >= STOP_LENS_IN + MOVED_IN or abs(b) > SPIN_START_DEG):
                 go_now("moved")
                 if abs(b) > SPIN_START_DEG:
                     start_pulse(b, "turn")
@@ -497,13 +462,9 @@ def chase():
                 why = ("no fresh picture of legs" if not fresh else
                        f"too close ({feet:.0f} in, goes at {STOP_LENS_IN + MOVED_IN:.0f})"
                        if feet < STOP_LENS_IN + MOVED_IN and abs(b) <= SPIN_START_DEG else
-                       f"blocked: object {blocked(b, feet)}" if blocked(b, feet) else
                        "pausing after a catch")
                 print(f"  waiting: {why}  (bearing {b if b is not None else 0:+.0f})",
                       flush=True)
-                if why.startswith("blocked"):
-                    print("EVENT blocked", flush=True)   # parent: "oops! something is in
-                                                         # my way", at most every 15 s
         if now - last_log > 0.5 and st["state"] in ("track", "blind"):
             last_log = now
             print(f"  {st['state']} bearing {b:+5.1f}  feet {feet:5.1f} in  age {age:.2f} s  "
