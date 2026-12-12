@@ -94,7 +94,9 @@ test (it starts again at the next boot). Logs: `journalctl -u robot-voice -f`.
 Install/update: `bash service/install.sh` (also adds sudoers rules allowing only
 `systemctl poweroff` and `systemctl restart|start|stop robot-voice` without a password).
 Claude deploys over ssh itself: `ssh robot 'cd ~/ai && git pull && sudo -n systemctl restart
-robot-voice'`. Never restart it by killing the process: a clean exit does NOT restart
+robot-voice'` - but FIRST check the robot is not playing (`journalctl -u robot-voice --since
+"-2 min"` shows no `[move]` lines), else ask the owner. Dec 12 2026 a restart stopped a
+live chase at duty 0.40 (it stopped safely, but mid-game). Never restart it by killing the process: a clean exit does NOT restart
 (Restart=on-failure) and leaves the service stopped.
 
 ## Bring-up checks (fresh Pi)
