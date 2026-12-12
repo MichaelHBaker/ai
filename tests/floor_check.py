@@ -43,6 +43,10 @@ MIN_CELLS = 1            # far objects are one cell tall (a ball at 8 ft)
 # 576-670, 0.3-0.75 in the bottom row; the chase sat "blocked" by them for 30 s). A real
 # object that close also shows in the rows above it, so it is still found.
 NEAR_T = ((672, 0.80), (576, 0.55))   # (from MAIN row, threshold), lowest first
+# ...and still 0.5-0.6 cells moved around with the robot (12:58, chase "blocked" at 18 in
+# for 40 s on open carpet). Anything standing up that near is several cells tall, so from
+# STACK_ROW down a hot cell also needs the cell ABOVE it over CELL_T.
+STACK_ROW = 512
 
 
 def _norm(img):
@@ -92,7 +96,12 @@ class FloorCheck:
         thr = np.full((nr, 1), CELL_T, np.float32)
         for row, t in NEAR_T[::-1]:
             thr[int(row * SCALE) // CELL:] = t
-        hot = (mean > thr) & (cnt > CELL * CELL * 0.6)
+        full = cnt > CELL * CELL * 0.6
+        hot = (mean > thr) & full
+        r0 = int(STACK_ROW * SCALE) // CELL
+        above = np.zeros_like(hot)
+        above[1:] = (mean[:-1] > CELL_T) & full[:-1]
+        hot[r0:] &= above[r0:]
         for x0, y0, x1, y1 in exclude:
             c0, c1 = int(x0 * SCALE) // CELL, int(np.ceil(x1 * SCALE / CELL))
             r0, r1 = int(y0 * SCALE) // CELL, int(np.ceil(y1 * SCALE / CELL))
