@@ -127,7 +127,9 @@ SURE_SCORE = 0.5                # counted as a person (n) / chased only above th
 people = {"on": False, "t": 0.0, "box": None, "approach": False, "standing_close": False,
           "who": None,               # who: player's name in play mode (set by greeter)
           "score": 0.0, "n": 0,      # biggest box's score; boxes scoring >= SURE_SCORE
-          "obstacles": []}           # [(label, box)] every NON-person object (chase avoids)
+          "obstacles": [],           # [(label, box)] every NON-person object (chase avoids)
+          "boxes": [],               # every person box (the floor check ignores people)
+          "floor": [], "floor_t": 0.0}   # floor_check.py: boxes of "not floor" in front
 OBSTACLE_SCORE = 0.4
 
 
@@ -334,6 +336,7 @@ def persons(hailo, img, model_wh):
                 obstacles.append((cam_detect.COCO[cls] if cls < len(cam_detect.COCO)
                                   else str(cls), box))
     people["obstacles"] = obstacles
+    people["boxes"] = [b for _, b in out]
     return out
 
 
@@ -410,6 +413,16 @@ def loop(cams, d0, stop, quiet):
     gallery = load_gallery() if rec else {}
     filters = {0: StillFilter(), 1: StillFilter()}
     last = 0.0
+    floor = None
+    try:                                  # stereo floor check, if calibrated (floor_check.py)
+        import floor_check
+        if os.path.isfile(floor_check.H_FILE):
+            floor = floor_check.FloorCheck()
+            print("floor check ON", flush=True)
+        else:
+            print(f"floor check OFF (no {floor_check.H_FILE})", flush=True)
+    except Exception as e:
+        print(f"floor check OFF ({e})", flush=True)
     while not stop.is_set():
         if reload["now"]:
             reload["now"] = False
@@ -419,6 +432,13 @@ def loop(cams, d0, stop, quiet):
             imgs[i] = grab(cams[i])
             found, rows[i] = faces(det, imgs[i])
             dets[i], still[i] = filters[i].split(found, time.time())
+        if floor is not None:             # the same pair of pictures: cheapest sync we have
+            try:
+                fb = floor.obstacles(imgs[0], imgs[1], exclude=list(people["boxes"]))
+                people.update(floor=fb, floor_t=time.time())
+            except Exception as e:
+                print(f"floor check failed: {e}", flush=True)
+                floor = None
         best, reason = check(dets, d0, len(still[0]) + len(still[1]))
         name, face_w = None, 0
         if best:
@@ -444,6 +464,8 @@ def loop(cams, d0, stop, quiet):
                    "approaching" if people["approach"]
                    else "standing" if people["standing_close"] else "")
             drawn[0] = drawn[0] + [(f"person {tag}", 0, people["box"])]
+        if time.time() - people["floor_t"] < 1.0:
+            drawn[0] = drawn[0] + [("floor?", 0, b) for b in people["floor"]]
         cam_detect.detections.update(drawn)           # drawn on the stream
         if not quiet and time.time() - last >= PERIOD:
             last = time.time()

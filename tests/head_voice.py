@@ -105,7 +105,9 @@ class Mover:
                    if seen else "N")
             obs = " ".join(                 # O <dist_in> <left_deg> <right_deg> ...
                 f"{head_gate.feet_in(b):.0f} {greeter.bearing_of(b[0]):.1f} "
-                f"{greeter.bearing_of(b[2]):.1f}" for _, b in pp["obstacles"])
+                f"{greeter.bearing_of(b[2]):.1f}" for b in
+                [b for _, b in pp["obstacles"]]
+                + (pp["floor"] if time.time() - pp["floor_t"] < 0.6 else []))
             msg += f"\nO {pp['t']:.3f} {obs}" if seen else ""
             try:
                 proc.stdin.write(msg + "\n")
