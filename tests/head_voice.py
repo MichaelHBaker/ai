@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The robot's voice program: greets people, answers "see me", powers off on request.
 
+- greeter.KIDS (default, Dec 11 2026): legs in view -> "hi! my name is Robbie. do you
+  want to play?" -> a game of catch (come_home.py chase). Stop words end it, any voice.
+
 - Greets on its own (greeter.py): an unknown face is asked to come closer and turn its
   head, learned, asked its name; a known face gets "hello NAME".
 - "see me" -> "yes, 24 inches" / "yes, NAME, 4 feet" / "no" + why.
@@ -71,6 +74,7 @@ class Mover:
     def __init__(self, greet):
         self.greet, self.proc, self.kind = greet, None, None
         self.result = None
+        self.events = []         # chase: "caught" / "tired", spoken by the main loop
 
     def busy(self):
         return self.proc is not None and self.proc.poll() is None
@@ -90,6 +94,8 @@ class Mover:
             print(f"[move] {line}", flush=True)
             if line.startswith("RESULT "):
                 self.result = line[7:]
+            elif line.startswith("EVENT "):
+                self.events.append(line[6:])
 
     def _feed(self, proc):
         while proc.poll() is None:
@@ -118,6 +124,8 @@ class Mover:
 
 
 def move_reply(kind, result, name):
+    if kind == "chase":
+        return None if result == "stopped" else "oops, I have to stop"
     if kind == "come":
         if result.startswith("arrived"):
             return f"here I am, {name}"
@@ -226,6 +234,10 @@ def main():
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
                 [QUESTION, SHUTDOWN, "done playing", COME, GO_HOME, NEW_HOME, *STOP_WORDS,
                  "[unk]"])),
+            # kids' catch game: any voice; yes/no for "do you want to play too?"
+            "catch": KaldiRecognizer(model, vb.RATE, json.dumps(
+                [QUESTION, SHUTDOWN, "done playing", *STOP_WORDS, *greeter.YESNO_WORDS,
+                 "[unk]"])),
             "name": None}
     spoke = {"until": 0.0}
 
@@ -272,11 +284,20 @@ def main():
             if not data:
                 sys.exit("microphone stream ended - check the mic device")
             greet.tick()
+            if greet.want == "chase" and not mover.busy():
+                mover.start("chase")
+            elif greet.want == "stop":
+                mover.stop()
+            greet.want = None
+            while mover.events:
+                greet.event(mover.events.pop(0))
             fin = mover.finished()
             if fin:
                 print(f"[move] {fin[0]} finished: {fin[1]}", flush=True)
                 reply = move_reply(*fin, greet.player or "")
-                if reply:
+                if fin[0] == "chase" and greet.mode == "catch":
+                    greet.game_over(reply)      # the game cannot go on without the motors
+                elif reply:
                     greet_say(reply)
             if t_chunk <= spoke["until"]:
                 # Recorded while the robot was talking: drop it, or a prompt that SAYS a
@@ -296,8 +317,8 @@ def main():
                 continue
             res = json.loads(rec.Result())
             text, spk = res.get("text", ""), res.get("spk")
-            if g == "cmd" and text:   # Dec 11 2026: "start here" got no response and
-                print(f"  heard (cmd): {text!r}", flush=True)    # nothing showed in the log
+            if g in ("cmd", "catch") and text:   # Dec 11 2026: "start here" got no response and
+                print(f"  heard ({g}): {text!r}", flush=True)    # nothing showed in the log
             if g == "voice":     # Dec 11 2026: the lesson heard NOTHING once - log everything
                 print(f"  voice result: {text!r} spk_frames {res.get('spk_frames')}", flush=True)
             words = text.split()
@@ -309,6 +330,16 @@ def main():
                 if not ok:
                     rec.Reset()
                     continue
+            if g == "catch" and any(w in words for w in STOP_WORDS):
+                print(f"heard: {text} -> STOP, game over", flush=True)
+                mover.stop()
+                greet.game_over("okay, I stopped")
+                rec.Reset()
+                continue
+            if g == "catch" and ("done" in words or set(words) & set(greeter.YESNO_WORDS)):
+                greet.heard(words)
+                rec.Reset()
+                continue
             if mover.busy() and any(w in words for w in STOP_WORDS):
                 print(f"heard: {text} -> STOP", flush=True)
                 mover.stop()
@@ -338,7 +369,7 @@ def main():
                 greet.heard(text.split())
                 rec.Reset()
                 continue
-            if g not in ("cmd", "play"):
+            if g not in ("cmd", "play", "catch"):
                 if text:                      # log [unk] too: shows the mic heard SOMETHING
                     print(f"heard ({g}): {text}" + (" [voice]" if spk else ""), flush=True)
                     greet.heard(text.split(), spk)

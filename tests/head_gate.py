@@ -122,8 +122,11 @@ PERSON_SCORE = 0.35             # was cam_detect's 0.5: legs-only views scored b
 APPROACH_S = 2.0
 APPROACH_GROW = 1.3
 STAND_TOP_PX = 8
+SURE_SCORE = 0.5                # counted as a person (n) / chased only above this: a weak
+                                # 0.25-0.4 false "person" by the couch was seen Dec 11 2026
 people = {"on": False, "t": 0.0, "box": None, "approach": False, "standing_close": False,
-          "who": None}               # who: player's name in play mode (set by greeter)
+          "who": None,               # who: player's name in play mode (set by greeter)
+          "score": 0.0, "n": 0}      # biggest box's score; boxes scoring >= SURE_SCORE
 
 
 def faces(det, img):
@@ -342,16 +345,17 @@ def person_loop(hailo, cam, stop, model_wh):
         img = cam.capture_array("main")
         now = time.time()
         found = persons(hailo, img, model_wh)
-        box = None
+        box, score = None, 0.0
         if found:
-            box = max((b for _, b in found), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+            score, box = max(found, key=lambda f: (f[1][2] - f[1][0]) * (f[1][3] - f[1][1]))
             hist.append((now, (box[2] - box[0]) * (box[3] - box[1])))
             hist = [h for h in hist if now - h[0] <= APPROACH_S]
         else:
             hist = []
         approach = len(hist) >= 3 and hist[-1][1] >= APPROACH_GROW * min(a for _, a in hist)
         standing = box is not None and box[1] <= STAND_TOP_PX and box[3] - box[1] >= MAIN[1] / 2
-        people.update(t=now, box=box, approach=approach, standing_close=standing)
+        people.update(t=now, box=box, approach=approach, standing_close=standing,
+                      score=score, n=sum(1 for sc, _ in found if sc >= SURE_SCORE))
         time.sleep(PERSON_PERIOD)
 
 

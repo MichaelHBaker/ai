@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Play-mode motion: "come" drives to the player's feet, "home" drives back to the start.
+"""Play-mode motion: "come" drives to the player's feet, "home" drives back to the start,
+"chase" plays catch (kids' game: approach the legs, wait for them to move, go again).
 
 DRIVES ALL FOUR MOTORS. Started by head_voice.py as a CHILD process (never by hand while
 the robot-voice service runs): the parent owns the cameras, so it feeds the target on
@@ -65,6 +66,15 @@ LOST_S = 1.0
 STALE_S = 0.6
 MAX_M = 4.0
 MAX_S = 40
+# chase (kids' catch game, owner Dec 11 2026): approach the legs, wait until they move,
+# go again - faster when they are far away.
+CHASE_MIN, CHASE_MAX = 0.22, 0.40    # duty near / far. MAX is a first guess: raise it
+CHASE_K = 0.006          # duty per inch beyond the stop distance   only after a floor test
+RAMP = 0.8               # duty per second: no jerks
+MOVED_IN = 8.0           # caught -> chase again once the feet are this much farther away
+CAUGHT_PAUSE_S = 3.0     # head start after "got you"
+GO_MAX_M, GO_MAX_S = 3.0, 15     # one chase longer than this: give up, wait ("too fast")
+GAME_MAX_M = 60.0
 
 # --- motors ----------------------------------------------------------------------------
 counts, pwm_by, dir_by, devices = {}, {}, {}, []
@@ -230,6 +240,94 @@ def come():
         time.sleep(0.02)
 
 
+def chase():
+    """Kids' catch game: wait -> (legs moved away or sideways) go -> caught -> wait ...
+    Prints EVENT caught / EVENT tired for the parent to speak. Never exits on its own
+    except for safety (parent silent, GAME_MAX_M); the parent stops it with SIGINT."""
+    threading.Thread(target=reader, daemon=True).start()
+    state, cur, spin = "wait", 0.0, False
+    paused_until, last_log, last_t = 0.0, 0.0, time.time()
+    go = blind_to = None
+
+    def caught(kind):
+        nonlocal state, paused_until
+        all_off()
+        state, paused_until = "wait", time.time() + CAUGHT_PAUSE_S
+        moved = (travel["L"] + travel["R"]) / 2 - go[2] if go else 0.0
+        if kind != "caught" or moved > 0.05:      # no "got you" for a mere turn on the spot
+            print(f"EVENT {kind}", flush=True)
+        print(f"  {kind.upper()} after {moved:.2f} m", flush=True)
+
+    while True:
+        now = time.time()
+        dt, last_t = now - last_t, now
+        odometry()
+        if len(path) > 2000:
+            path.clear()                 # chase is never replayed by "home"
+        fwd = (travel["L"] + travel["R"]) / 2
+        if target["t"] and now - target["t"] > STALE_S:
+            return finish("stale")
+        if total["m"] > GAME_MAX_M:
+            return finish("max_travel")
+        seen = target["bearing"] is not None and now - target["seen"] <= LOST_S
+        b, feet = target["bearing"], target["feet"]
+        if state == "blind":
+            if fwd >= blind_to:
+                caught("caught")
+            else:
+                set_side("L", CHASE_MIN)
+                set_side("R", CHASE_MIN)
+            time.sleep(0.02)
+            continue
+        if state == "wait":
+            all_off()
+            cur = 0.0
+            if seen and now >= paused_until and (
+                    feet >= STOP_LENS_IN + MOVED_IN or abs(b) > SPIN_START_DEG):
+                state, spin = "go", abs(b) > SPIN_START_DEG
+                go = (now, total["m"], fwd)
+                print(f"  GO: bearing {b:+.1f}  feet {feet:.0f} in", flush=True)
+            time.sleep(0.05)
+            continue
+        # state == "go"
+        if not seen:
+            all_off()
+            state = "wait"
+            print("  lost the legs - waiting", flush=True)
+            continue
+        if now - go[0] > GO_MAX_S or total["m"] - go[1] > GO_MAX_M:
+            caught("tired")
+            continue
+        if feet <= STOP_LENS_IN:                 # 0 = feet below the frame: very close
+            caught("caught")
+            continue
+        if feet <= HANDOFF_IN and not spin and abs(b) < SPIN_END_DEG:
+            blind_to = fwd + (feet - STOP_LENS_IN) * IN
+            state = "blind"
+            continue
+        if not spin and abs(b) > SPIN_START_DEG:
+            spin = True
+        elif spin and abs(b) < SPIN_END_DEG:
+            spin = False
+        if spin:
+            cur = 0.0
+            s = 1 if b > 0 else -1
+            set_side("L", s * SPIN_DUTY)
+            set_side("R", -s * SPIN_DUTY)
+        else:
+            want = max(CHASE_MIN, min(CHASE_MAX,
+                                      CHASE_MIN + CHASE_K * (min(feet, 120) - STOP_LENS_IN)))
+            cur = max(CHASE_MIN, min(want, cur + RAMP * dt)) if want > cur else want
+            turn = max(-TURN_MAX, min(TURN_MAX, KT * b))
+            set_side("L", cur + turn)
+            set_side("R", cur - turn)
+        if now - last_log > 0.5:
+            last_log = now
+            print(f"  {'spin' if spin else 'track'} bearing {b:+5.1f}  feet {feet:5.1f} in  "
+                  f"duty {cur:.2f}  travel {total['m']:.2f} m", flush=True)
+        time.sleep(0.02)
+
+
 def primitives(p):
     """Path segments -> [kind, metres]: "line" (sides same direction; + = forward, mean of
     the two sides) or "spin" (sides opposite; + = turned right, mean wheel travel).
@@ -322,12 +420,12 @@ def on_sigint(signum, frame):
 
 def main():
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
-    if kind not in ("come", "home"):
-        sys.exit("usage: come_home.py come|home   (child of head_voice.py)")
+    if kind not in ("come", "home", "chase"):
+        sys.exit("usage: come_home.py come|home|chase   (child of head_voice.py)")
     signal.signal(signal.SIGINT, on_sigint)
     signal.signal(signal.SIGTERM, on_sigint)
     try:
-        come() if kind == "come" else home()
+        {"come": come, "home": home, "chase": chase}[kind]()
     except KeyboardInterrupt:
         print("RESULT stopped", flush=True)
     finally:
