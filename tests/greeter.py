@@ -6,7 +6,7 @@ everything below with a game of CATCH - no faces, names or voice prints:
     It asks nothing on its own (owner, Dec 12 2026: "after ready it should just listen
     for play with me"). At start-up: "hi! I am Robbie. we can play if you say, let's
     play". "let's play" or "play with me" (any voice) starts the game:
-    catch: "yay! I am going to catch you!" - come_home.py chase drives to the legs, stops
+    catch: "yay! I am going to catch you!" - drive.py chase drives to the legs, stops
         ~1 ft from the toes ("got you! run away!"), waits for the legs to move away or
         sideways, chases again, faster when they are far. It always chases the NEAREST legs.
     ends on: "stop playing", "done playing", "all done", any stop word (any voice),
@@ -44,7 +44,7 @@ The face greeting (KIDS = False):
     VOICE (owner, Dec 11 2026: "current player only"): in play mode, commands count only
     in the PLAYER's voice, so a grown-up can say "come" while teaching without the robot
     moving. Stop words always work for anyone (head_voice.py). A player with no voice
-    print is taught one when play starts: "say, come to me" / "say, go home now", twice each - the same
+    print is taught one when play starts: "say, come to me", four times - the same
     words later checked (text-dependent prints are far better for half-second words).
     Prints: ~/faces/NAME.voice.npy (Vosk x-vectors, Pi only, never in git).
 
@@ -78,9 +78,9 @@ LEARN_SAY_S = 20         # spoken estimate: 20 samples took 21 s in the first re
 LEARN_TIMEOUT_S = 40     # give up collecting samples after this
 ANSWER_S = 10            # time to say the name / yes-no
 STALE_S = 1.5
-COME, GO_HOME = "come to me", "go home now"   # Dec 11 2026: one word ("come") is too
+COME = "come to me"                              # Dec 11 2026: one word ("come") is too
                          # short for Vosk to make a voice print at all; 3 words give ~90 frames
-VOICE_STEPS = (COME, COME, GO_HOME, GO_HOME)   # each phrase twice in a row (owner)
+VOICE_STEPS = (COME,) * 4   # no "go home now" any more (owner, Dec 12 2026)
 VOICE_MATCH = 0.50       # cosine similarity to the best stored print; TUNE from the logged
                          # scores (owner's vs player's) - a starting guess
 VOICE_ADD = 0.70         # accepted with at least this: keep it as one more print

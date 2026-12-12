@@ -114,7 +114,7 @@ PERSON_PERIOD = 0.2
 # FEET_K / (row - FEET_V0). FEET_V0 = horizon row, FEET_K ~ lens height x focal px.
 # Fitted Dec 11 2026 from two taped toe distances: 24 in -> row 610, 50 in -> row 477
 # (the old 4 in x 720 px guess read them as 12 and 25 in). Effective lens height ~8.5 in.
-# Feet leave the bottom of the frame closer than ~17 in, so come_home.py hands off to the
+# Feet leave the bottom of the frame closer than ~17 in, so drive.py hands off to the
 # encoders at HANDOFF_IN.
 FEET_K = 6139.0
 FEET_V0 = 354.0

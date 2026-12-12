@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Play-mode motion: "come" drives to the player's feet, "home" drives back to the start,
-"chase" plays catch (kids' game: approach the legs, wait for them to move, go again).
+"""Play-mode motion: "come" drives to the player's feet, "chase" plays catch (kids' game: approach the legs, wait for them to move, go again).
 
 DRIVES ALL FOUR MOTORS. Started by head_voice.py as a CHILD process (never by hand while
 the robot-voice service runs): the parent owns the cameras, so it feeds the target on
@@ -15,19 +14,14 @@ The parent sends SIGINT for "stop" and pulls PWM pins 12/13/18/19 down after thi
           else roll forward steering toward them; stop when the feet are STOP_LENS_IN from
           the lenses (GAP_IN from the robot's front). Stops on: arrived, player lost
           LOST_S, parent silent STALE_S, MAX_M travel, MAX_S time, SIGINT.
-    home  replay every recorded wheel movement since the last home, backwards and in
-          reverse order, then forget it. Retracing needs no turn calibration (no track
-          width), but wheel slip on carpet makes it approximate.
-
-PATH: every move appends signed per-side wheel travel to PATH_FILE (~/.robot_path.json,
-Pi only); "home" consumes it. Encoders have one channel (no direction): the sign comes
-from the direction each side was driven.
+No "home" (owner, Dec 12 2026: "get rid of anything having to do with home"); the path
+replay is in git history as come_home.py (up to 7d55234).
+Encoders have one channel (no direction): the sign comes from the direction each side
+was driven.
 Camera 0 = robot RIGHT; bearing + = robot right. Left motors forward_dir=0 (mirror in
 software).
 """
-import json
 import math
-import os
 import signal
 import sys
 import threading
@@ -46,7 +40,6 @@ PWM_FREQ = 1000
 COUNTS_PER_REV = 800
 WHEEL_CIRC_M = math.pi * 0.100
 IN = 0.0254
-PATH_FILE = os.path.expanduser("~/.robot_path.json")
 
 FRONT_IN = 2.0           # robot front-most point is 2 in ahead of the lens plane
 GAP_IN = 12.0            # owner, Dec 11 2026: "within a foot of me"
@@ -58,10 +51,7 @@ DUTY = 0.25              # same base duty as the bottle run
 KT, TURN_MAX = 0.004, 0.08
 SPIN_DUTY = 0.28
 SPIN_START_DEG, SPIN_END_DEG = 25.0, 10.0
-HOME_DUTY = 0.22         # backing up blind: slower than "come"
-KS = 2.5                 # duty per metre of left/right travel difference (~KP per count)
 KP, TRIM_MAX = 0.001, 0.06     # front/rear balance within a side
-SEG_M = 0.05
 LOST_S = 1.0
 STALE_S = 0.6
 MAX_M = 4.0
@@ -108,8 +98,6 @@ for name, p in MOTORS.items():
 sign = {"L": 1, "R": 1}                  # direction each side is being driven
 travel = {"L": 0.0, "R": 0.0}            # signed metres since start (both wheels' mean)
 last_counts = dict(counts)
-seg = {"L": 0.0, "R": 0.0}
-path = []                                # [[dL, dR], ...] recorded this run
 total = {"m": 0.0}
 done = {"flag": False}
 
@@ -145,35 +133,13 @@ def set_side(side, duty):
 
 
 def odometry():
-    """Accumulate signed per-side travel and the path segments."""
+    """Accumulate signed per-side travel."""
     for side, names in SIDES.items():
         dc = sum(counts[n] - last_counts[n] for n in names) / 2
         dm = sign[side] * metres(dc)
         travel[side] += dm
-        seg[side] += dm
         total["m"] += abs(dm) / 2
     last_counts.update(counts)
-    if abs(seg["L"]) + abs(seg["R"]) >= SEG_M:
-        flush_seg()
-
-
-def flush_seg():
-    if seg["L"] or seg["R"]:
-        path.append([round(seg["L"], 4), round(seg["R"], 4)])
-        seg["L"] = seg["R"] = 0.0
-
-
-def load_path():
-    try:
-        with open(PATH_FILE) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return []
-
-
-def save_path(p):
-    with open(PATH_FILE, "w") as f:
-        json.dump(p, f)
 
 
 # --- target from the parent --------------------------------------------------------------
@@ -354,8 +320,6 @@ def chase():
         now = time.time()
         dt, last_t = now - last_t, now
         odometry()
-        if len(path) > 2000:
-            path.clear()                 # chase is never replayed by "home"
         if target["t"] and now - target["t"] > STALE_S:
             return finish("stale")
         if total["m"] > GAME_MAX_M:
@@ -478,91 +442,6 @@ def cur_driving(st, cur):
     return st["state"] == "blind" or cur >= CHASE_MIN
 
 
-def primitives(p):
-    """Path segments -> [kind, metres]: "line" (sides same direction; + = forward, mean of
-    the two sides) or "spin" (sides opposite; + = turned right, mean wheel travel).
-    Consecutive same-kind segments are SUMMED, so steering wiggles vanish and an
-    interrupted home (recorded as backward lines) cancels the forward lines before it."""
-    out = []                                     # [kind, metres, sum dl, sum dr]
-    for dl, dr in p:
-        kind, amt = ("spin", (dl - dr) / 2) if dl * dr < 0 else ("line", (dl + dr) / 2)
-        if out and out[-1][0] == kind:
-            out[-1][1] += amt
-            out[-1][2] += dl
-            out[-1][3] += dr
-        else:
-            out.append([kind, amt, dl, dr])
-    return [o for o in out if abs(o[1]) > 0.01]
-
-
-def move(kind, amt, ratio, deadline):
-    """Drive one primitive with both sides running together, left travel kept at `ratio` x
-    right travel - the ratio the robot had on the way out. Dec 11 2026: the right encoders
-    count ~4% more than the left when the robot goes dead straight (camera-steered), so
-    forcing EQUAL counts curves it; and the old segment-by-segment replay stopped one side
-    at every 5 cm and turned sharply into a chair."""
-    base = dict(travel)
-    hold = None                          # bearing to keep the player at, while backing up
-    s = 1 if amt > 0 else -1
-    dl_sign, dr_sign = (s, s) if kind == "line" else (s, -s)
-    duty = HOME_DUTY if kind == "line" else SPIN_DUTY
-    while True:
-        odometry()
-        pl, pr = abs(travel["L"] - base["L"]), abs(travel["R"] - base["R"])
-        if (pl + pr) / 2 >= abs(amt) - 0.01:
-            break
-        if time.time() > deadline:
-            return False
-        seen = time.time() - target["seen"] < 0.5 and target["bearing"] is not None
-        if kind == "line" and s < 0 and seen:
-            # Backing away from the player: steer to keep them at the bearing they had
-            # when home started (Dec 11 2026: holding the outbound L/R ratio 0.947 curved
-            # it right - wheels slip differently going backwards). + error -> turn right
-            # -> left side LESS backward.
-            if hold is None:
-                hold = target["bearing"]
-                print(f"  backing up holding the player at {hold:+.1f} deg", flush=True)
-            turn = max(-TURN_MAX, min(TURN_MAX, KT * (target["bearing"] - hold)))
-            set_side("L", -(duty - turn))
-            set_side("R", -(duty + turn))
-        else:
-            if kind == "line" and s < 0:
-                ratio = 1.0                  # no player in view: equal counts
-            trim = max(-TRIM_MAX, min(TRIM_MAX, KS * (pl - ratio * pr)))   # L ahead -> slow L
-            set_side("L", dl_sign * (duty - trim))
-            set_side("R", dr_sign * (duty + trim))
-        time.sleep(0.02)
-    set_side("L", 0)
-    set_side("R", 0)
-    time.sleep(0.15)
-    odometry()
-    pl, pr = abs(travel["L"] - base["L"]), abs(travel["R"] - base["R"])
-    print(f"  {kind} {amt:+.2f} m done: L/R travel {pl / max(pr, 1e-6):.3f}"
-          + (" (steered by the player)" if hold is not None else ""), flush=True)
-    return True
-
-
-def home():
-    threading.Thread(target=reader, daemon=True).start()
-    prims = primitives(load_path())
-    if not prims:
-        return finish("no_path")
-    back = [[k, -a, abs(dl) / max(abs(dr), 1e-6)] for k, a, dl, dr in reversed(prims)]
-    print("  home: " + ", ".join(f"{k} {a:+.2f} m (L/R {r:.3f})" for k, a, r in back),
-          flush=True)
-    deadline = time.time() + MAX_S * 2
-    for kind, amt, ratio in back:
-        if not move(kind, amt, min(1.2, max(0.83, ratio)), deadline):
-            return finish("home_timeout")    # finally saves path + this run (they cancel)
-    all_off()
-    try:
-        os.remove(PATH_FILE)
-    except OSError:
-        pass
-    path.clear()                         # nothing new to record: we are home
-    return finish("home")
-
-
 def on_sigint(signum, frame):
     all_off()
     raise KeyboardInterrupt
@@ -570,25 +449,21 @@ def on_sigint(signum, frame):
 
 def main():
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
-    if kind not in ("come", "home", "chase"):
-        sys.exit("usage: come_home.py come|home|chase   (child of head_voice.py)")
+    if kind not in ("come", "chase"):
+        sys.exit("usage: drive.py come|chase   (child of head_voice.py)")
     signal.signal(signal.SIGINT, on_sigint)
     signal.signal(signal.SIGTERM, on_sigint)
     try:
-        {"come": come, "home": home, "chase": chase}[kind]()
+        {"come": come, "chase": chase}[kind]()
     except KeyboardInterrupt:
         print("RESULT stopped", flush=True)
     finally:
         all_off()
         time.sleep(0.3)                  # coast, then count it as travel too
         odometry()
-        flush_seg()
-        if kind == "come" or (kind == "home" and path):
-            save_path(load_path() + path)
         for dev in devices:
             dev.close()
-        print(f"  total travel {total['m']:.2f} m; path saved {len(path)} segments",
-              flush=True)
+        print(f"  total travel {total['m']:.2f} m", flush=True)
 
 
 if __name__ == "__main__":

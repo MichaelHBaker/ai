@@ -2,7 +2,7 @@
 """The robot's voice program: greets people, answers "see me", powers off on request.
 
 - greeter.KIDS (default, Dec 11 2026): starts with "hi! I am Robbie. we can play if you
-  say, let's play". "let's play" (or "play with me") -> a game of catch (come_home.py
+  say, let's play". "let's play" (or "play with me") -> a game of catch (drive.py
   chase). "stop playing" / "done playing" / stop words end it, any voice.
 
 - Greets on its own (greeter.py): an unknown face is asked to come closer and turn its
@@ -53,26 +53,16 @@ STOP_WORDS = ("stop", "halt", "freeze")
 PLAY = ("let's play", "play with me")   # kids mode: start the catch game (Dec 12 2026;
                             # "let's" checked in the Vosk vocabulary on the Pi)
 END_PLAY = ("stop playing", "done playing", "all done", "i am done", "finished")
-NEW_HOME = "start here"     # after carrying the robot: here is home now. Deliberately no
-                            # "home" in it - a half-heard "new home" would DRIVE.
-PATH_FILE = os.path.expanduser("~/.robot_path.json")
 SPK_MODEL_DIR = os.path.expanduser("~/models/vosk-model-spk-0.4")   # voice prints
-COME, GO_HOME = greeter.COME, greeter.GO_HOME
-PLAYER_ONLY = (COME, GO_HOME, "done")   # in play mode: player's voice only. NOT "start
-# here" (a grown-up carries the robot - owner, Dec 11 2026: kids must not pick it up) and
-# NOT the stop words: both work in any voice.
-
-
-def forget_path():
-    try:
-        os.remove(PATH_FILE)
-    except OSError:
-        pass
-MOVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "come_home.py")
+COME = greeter.COME
+PLAYER_ONLY = (COME, "done")   # in play mode: player's voice only. NOT the stop words:
+# they work in any voice. No "home" commands (owner, Dec 12 2026: "get rid of anything
+# having to do with home").
+MOVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drive.py")
 
 
 class Mover:
-    """Runs come_home.py as a child (it owns the motors) and feeds it the player's legs.
+    """Runs drive.py as a child (it owns the motors) and feeds it the player's legs.
     After it exits the PWM pins are pulled down (gpiozero leaves them floating)."""
 
     def __init__(self, greet):
@@ -89,7 +79,6 @@ class Mover:
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT)
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
-        # home uses it too: backing away, it steers to keep the player where they were
         threading.Thread(target=self._feed, args=(self.proc,), daemon=True).start()
 
     def _read(self, proc):
@@ -137,11 +126,7 @@ def move_reply(kind, result, name):
         if result == "lost":
             return f"I lost you, {name}"
         return None if result == "stopped" else "I had to stop"
-    if result == "home":
-        return "I am home"
-    if result == "no_path":
-        return "I am already home"
-    return None if result == "stopped" else "I could not get all the way home"
+    return None
 STALE_S = 1.5        # a detection result older than this counts as "not looking"
 CAPTURES = os.path.expanduser("~/captures")
 SHUTDOWN = "shut down"
@@ -216,9 +201,6 @@ def main():
     if vb.MIC is None:
         sys.exit("microphone not found - check `arecord -l`")
     vb.start_keep_awake()
-    # Home = where the robot is when the program starts: a path left from before (it may
-    # have been carried since) would send "home" somewhere else (Dec 11 2026).
-    forget_path()
     handle = head_gate.start(quiet=True)
     server = cam_detect.Server(("", cam_detect.PORT), cam_detect.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -230,16 +212,14 @@ def main():
     print(f"names: {', '.join(names) or '(none - add them to ' + greeter.NAMES_FILE + ')'}"
           + (f"   NOT in the speech model, cannot be heard: {', '.join(unknown)}"
              if unknown else ""), flush=True)
-    # "home" and the stop words work in ANY mode (Dec 11 2026: "home" after "done playing"
-    # was ignored); "come" only in play mode - it needs a player to go to.
+    # the stop words work in ANY mode; "come" only in play mode - it needs a player
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, GO_HOME, NEW_HOME, *STOP_WORDS,
+                [QUESTION, SHUTDOWN, *STOP_WORDS,
                  *(PLAY if greeter.KIDS else ()), "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,      # + shut down: works in ANY mode
                                      json.dumps(greeter.YESNO_WORDS + [SHUTDOWN, "[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, "done playing", COME, GO_HOME, NEW_HOME, *STOP_WORDS,
-                 "[unk]"])),
+                [QUESTION, SHUTDOWN, "done playing", COME, *STOP_WORDS, "[unk]"])),
             # kids' catch game: any voice
             "catch": KaldiRecognizer(model, vb.RATE, json.dumps(
                 [QUESTION, SHUTDOWN, *END_PLAY, *STOP_WORDS, "[unk]"])),
@@ -254,7 +234,7 @@ def main():
     print(f"voice prints: {'ON' if spk_model else 'OFF (no ' + SPK_MODEL_DIR + ')'}",
           flush=True)
     greeter.VOICE_ON["on"] = spk_model is not None
-    recs["voice"] = KaldiRecognizer(model, vb.RATE, json.dumps([COME, GO_HOME, "[unk]"]))
+    recs["voice"] = KaldiRecognizer(model, vb.RATE, json.dumps([COME, "[unk]"]))
     for k in ("play", "voice"):
         if spk_model:
             recs[k].SetSpkModel(spk_model)
@@ -399,23 +379,13 @@ def main():
                 mover.stop()
                 rec.Reset()
                 continue
-            if g in ("play", "cmd") and NEW_HOME in text:
-                print(f"heard: {text}", flush=True)
-                if mover.busy():
-                    print("  (moving - ignored)", flush=True)
-                else:
-                    forget_path()
-                    greet_say("okay, this is my new home")
-                rec.Reset()
-                continue
-            if g in ("play", "cmd") and (GO_HOME in text or (g == "play" and COME in text)):
+            if g == "play" and COME in text:
                 print(f"heard (play): {text}", flush=True)
-                kind = "come" if COME in text else "home"
                 if mover.busy():
                     print("  (already moving)", flush=True)
                 else:
-                    greet_say("coming" if kind == "come" else "going home")
-                    mover.start(kind)
+                    greet_say("coming")
+                    mover.start("come")
                 rec.Reset()
                 continue
             if g == "play" and "done playing" in text:
