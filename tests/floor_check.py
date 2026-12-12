@@ -37,8 +37,12 @@ MAIN = (1280, 720)
 TOP_ROW = 400            # rows above this are beyond ~12 ft (or not floor): not checked
 SCALE = 0.5              # work at half resolution
 CELL = 16                # cell size, half-res px (32 full-res)
-CELL_T = 0.42            # mean normalised difference: carpet 0.05-0.31, objects 0.5-0.9
+CELL_T = 0.46            # mean normalised difference: carpet 0.05-0.31 (0.44 seen Dec 12), objects 0.5-0.9
 MIN_CELLS = 1            # far objects are one cell tall (a ball at 8 ft)
+# The NEAR floor is noisier (Dec 12 2026, bare carpet, robot still: cells 0.2-0.48 at rows
+# 576-670, 0.3-0.75 in the bottom row; the chase sat "blocked" by them for 30 s). A real
+# object that close also shows in the rows above it, so it is still found.
+NEAR_T = ((672, 0.80), (576, 0.55))   # (from MAIN row, threshold), lowest first
 
 
 def _norm(img):
@@ -85,7 +89,10 @@ class FloorCheck:
         vmask = self.valid[: nr * CELL, : nc * CELL].reshape(nr, CELL, nc, CELL)
         cnt = vmask.sum(axis=(1, 3))
         mean = cells.sum(axis=(1, 3)) / np.maximum(cnt, 1)
-        hot = (mean > CELL_T) & (cnt > CELL * CELL * 0.6)
+        thr = np.full((nr, 1), CELL_T, np.float32)
+        for row, t in NEAR_T[::-1]:
+            thr[int(row * SCALE) // CELL:] = t
+        hot = (mean > thr) & (cnt > CELL * CELL * 0.6)
         for x0, y0, x1, y1 in exclude:
             c0, c1 = int(x0 * SCALE) // CELL, int(np.ceil(x1 * SCALE / CELL))
             r0, r1 = int(y0 * SCALE) // CELL, int(np.ceil(y1 * SCALE / CELL))
