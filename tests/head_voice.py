@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The robot's voice program: greets people, answers "see me", powers off on request.
 
-- greeter.KIDS (default, Dec 11 2026): legs in view -> "hi! my name is Robbie. do you
-  want to play?" -> a game of catch (come_home.py chase). Stop words end it, any voice.
+- greeter.KIDS (default, Dec 11 2026): "play with me" -> a game of catch (come_home.py
+  chase). "stop playing" / "done playing" / stop words end it, any voice.
 
 - Greets on its own (greeter.py): an unknown face is asked to come closer and turn its
   head, learned, asked its name; a known face gets "hello NAME".
@@ -49,6 +49,8 @@ import voice_bottle as vb
 
 QUESTION = "see me"
 STOP_WORDS = ("stop", "halt", "freeze")
+PLAY = "play with me"       # kids mode: starts the catch game (Dec 12 2026)
+END_PLAY = ("stop playing", "done playing", "all done", "i am done", "finished")
 NEW_HOME = "start here"     # after carrying the robot: here is home now. Deliberately no
                             # "home" in it - a half-heard "new home" would DRIVE.
 PATH_FILE = os.path.expanduser("~/.robot_path.json")
@@ -235,16 +237,16 @@ def main():
     # "home" and the stop words work in ANY mode (Dec 11 2026: "home" after "done playing"
     # was ignored); "come" only in play mode - it needs a player to go to.
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, GO_HOME, NEW_HOME, *STOP_WORDS, "[unk]"])),
+                [QUESTION, SHUTDOWN, GO_HOME, NEW_HOME, *STOP_WORDS,
+                 *([PLAY] if greeter.KIDS else []), "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,      # + shut down: works in ANY mode
                                      json.dumps(greeter.YESNO_WORDS + [SHUTDOWN, "[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
                 [QUESTION, SHUTDOWN, "done playing", COME, GO_HOME, NEW_HOME, *STOP_WORDS,
                  "[unk]"])),
-            # kids' catch game: any voice; yes/no for "do you want to play too?"
+            # kids' catch game: any voice
             "catch": KaldiRecognizer(model, vb.RATE, json.dumps(
-                [QUESTION, SHUTDOWN, "done playing", "all done", "i am done", "finished",
-                 *STOP_WORDS, *greeter.YESNO_WORDS, "[unk]"])),
+                [QUESTION, SHUTDOWN, *END_PLAY, *STOP_WORDS, "[unk]"])),
             "name": None}
     spoke = {"until": 0.0}
 
@@ -369,14 +371,24 @@ def main():
                 greet_say("say it again to power off")
                 rec.Reset()
                 continue
+            if g == "catch" and "playing" in words:          # "stop/done playing"
+                print(f"heard: {text} -> game over", flush=True)
+                mover.stop()
+                greet.game_over("thank you for playing!")
+                rec.Reset()
+                continue
+            if g == "cmd" and greeter.KIDS and PLAY in text:
+                print(f"heard: {text} -> CATCH", flush=True)
+                greet.play_request()
+                rec.Reset()
+                continue
             if g == "catch" and any(w in words for w in STOP_WORDS):
                 print(f"heard: {text} -> STOP, game over", flush=True)
                 mover.stop()
                 greet.game_over("okay, I stopped")
                 rec.Reset()
                 continue
-            if g == "catch" and (set(words) & greeter.DONE_WORDS or words == ["down"]
-                                 or set(words) & set(greeter.YESNO_WORDS)):
+            if g == "catch" and (set(words) & greeter.DONE_WORDS or words == ["down"]):
                 # Dec 11 2026: "done playing" came out as just 'down' - accept that too
                 # (a half-heard "shut down" ending the game is harmless)
                 greet.heard(["done"] if words == ["down"] else words)

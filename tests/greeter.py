@@ -3,13 +3,13 @@
 
 KIDS = True (owner, Dec 11 2026: "a more informal approach for young kids") replaces
 everything below with a game of CATCH - no faces, names or voice prints:
-    legs in view LEGS_S (and not asked in ASK_AGAIN_S):
-        "hi! my name is Robbie. do you want to play?"   yes -> catch; no/nothing -> later
+    It asks nothing on its own (owner, Dec 12 2026: "after ready it should just listen
+    for play with me"). "play with me" (any voice) starts the game:
     catch: "yay! I am going to catch you!" - come_home.py chase drives to the legs, stops
         ~1 ft from the toes ("got you! run away!"), waits for the legs to move away or
-        sideways, chases again, faster when they are far. More legs than at the start
-        -> "hi! do you want to play too?" (it always chases the NEAREST legs).
-    ends on: any stop word (any voice), "done playing", nobody seen GAME_LOST_S.
+        sideways, chases again, faster when they are far. It always chases the NEAREST legs.
+    ends on: "stop playing", "done playing", "all done", any stop word (any voice),
+        nobody seen GAME_LOST_S.
     "shut down" twice and "see me" work as always.
 The face greeting (KIDS = False):
 
@@ -94,8 +94,6 @@ F_PX = 720               # px focal length, 1280-wide frame (stereo fit ~711-722
 LEFT_S = 5.0             # nobody (face or body) in view this long = the known person left
 KIDS = True              # catch game for young kids instead of the face greeting
 ROBOT_NAME = "Robbie"
-LEGS_S = 1.0             # legs in view this long before asking (no flicker)
-ASK_AGAIN_S = 30         # "do you want to play?" at most this often
 GAME_LOST_S = 30         # nobody in view this long ends the game
 DONE_WORDS = {"done", "playing", "finished"}   # ends the game ("done playing", "all done")
 KID = "friend"           # what the player is called in kids mode ("yes, friend, I see ...")
@@ -148,8 +146,6 @@ class Greeter:
         self.vstep, self.vsamples = 0, []
         self.lost_said = False   # own timer: sharing last_prompt silenced it
         self.want = None         # kids mode: "chase" / "stop" for head_voice's Mover
-        self.legs_since, self.more_since, self.fewer_since = None, None, None
-        self.last_ask, self.too_ask, self.n_play = float("-inf"), float("-inf"), 0
         self.greeted = {}
         self.candidate = None
         self.tries = 0
@@ -163,7 +159,7 @@ class Greeter:
 
     def grammar(self):
         return {"ask_name": "name", "confirm": "yesno", "play_ask": "yesno",
-                "play": "play", "voice": "voice", "kid_ask": "yesno",
+                "play": "play", "voice": "voice",
                 "catch": "catch"}.get(self.mode, "cmd")
 
     # --- voice prints ---------------------------------------------------------------
@@ -360,70 +356,40 @@ class Greeter:
 
     # --- kids mode: catch ----------------------------------------------------------------
     def _kids_tick(self, now, legs):
-        n = head_gate.people["n"] if legs else 0
-        if self.mode == "idle":
-            self.legs_since = (self.legs_since or now) if legs else None
-            if legs and now - self.legs_since >= LEGS_S and now - self.last_ask > ASK_AGAIN_S:
-                print("[kids] legs -> play?", flush=True)
-                self.last_ask, self.tries = now, 0
-                self._set("kid_ask")
-                self.say(f"hi! I am {ROBOT_NAME}.")       # two phrases: a pause between
-                self.say("do you want to play?")          # (owner); slow speech took 9 s
-        elif self.mode == "kid_ask" and self._waited(now) > ANSWER_S:
-            if self.tries == 0:
-                self.tries = 1
-                self.say("do you want to play? say yes, or no")
-            else:
-                self.game_over("okay, maybe later")
-        elif self.mode == "catch":
-            if legs:
-                self.play_seen = now
-                if self.lost_said:
-                    self.lost_said = False
-                    self.say("there you are!")
-            elif now - self.play_seen > GAME_LOST_S:
-                self.game_over("bye bye. come back soon")
-                return
-            elif not self.lost_said and now - self.play_seen > LOST_S:
-                self.lost_said = True
-                self.say("where did you go?")
-            if n > self.n_play:               # someone new, there for LEGS_S
-                self.fewer_since = None
-                self.more_since = self.more_since or now
-                if now - self.more_since >= LEGS_S:
-                    self.n_play, self.more_since = n, None
-                    print(f"[kids] {n} people -> play too?", flush=True)
-                    self.too_ask = now
-                    self.say("hi! do you want to play too?", wpm=PLAY_WPM, gap=PLAY_GAP)
-            elif 0 < n < self.n_play:         # someone left (not just a missed frame; n = 0
-                # is "nobody in view" - Dec 11 2026 that dropped the count to 0, and the
-                # player coming back got "do you want to play too?")
-                self.more_since = None
-                self.fewer_since = self.fewer_since or now
-                if now - self.fewer_since >= LEFT_S:
-                    self.n_play, self.fewer_since = n, None
-            else:
-                self.more_since = self.fewer_since = None
+        if self.mode != "catch":
+            return
+        if legs:
+            self.play_seen = now
+            if self.lost_said:
+                self.lost_said = False
+                self.say("there you are!")
+        elif now - self.play_seen > GAME_LOST_S:
+            self.game_over("bye bye. come back soon")
+        elif not self.lost_said and now - self.play_seen > LOST_S:
+            self.lost_said = True
+            self.say("where did you go?")
+
+    def play_request(self):
+        """'play with me' heard: start the game (the chase waits until it sees legs)."""
+        if self.mode == "catch":
+            return
+        self._start_catch()
 
     def _start_catch(self):
         print("[kids] CATCH", flush=True)
         self.player = KID
         self._set("catch")
         self.play_seen = time.time()
-        self.n_play = max(1, head_gate.people["n"])
-        self.more_since = self.fewer_since = None
+        self.lost_said = False
         self.want = "chase"
         self.say("yay! I am going to catch you!", wpm=PLAY_WPM, gap=PLAY_GAP)
 
     def game_over(self, text):
         """End the game (or the question): head_voice stops the Mover on want == "stop"."""
-        if self.mode in ("kid_ask", "catch"):
-            print(f"[kids] game over: {text}", flush=True)
         if self.mode == "catch":
+            print(f"[kids] game over: {text}", flush=True)
             self.want = "stop"
-        self.last_ask = time.time()
         self._set("idle")
-        self.legs_since = None
         if text:
             self.say(text)
 
@@ -465,17 +431,9 @@ class Greeter:
         self.say("okay, maybe later")
 
     def heard(self, words, spk=None):
-        if self.mode == "kid_ask":
-            if YES & set(words):
-                self._start_catch()
-            elif NO & set(words):
-                self.game_over("okay, maybe later")
-        elif self.mode == "catch":
+        if self.mode == "catch":
             if DONE_WORDS & set(words):
                 self.game_over("thank you for playing!")
-            elif time.time() - self.too_ask < ANSWER_S + 5 and YES & set(words):
-                self.too_ask = float("-inf")
-                self.say("yay! I will catch you too!")
         elif self.mode == "voice":
             want = VOICE_STEPS[self.vstep]
             # Any of the phrase's words will do: the print is HOW it sounds, not what was
