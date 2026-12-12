@@ -63,7 +63,9 @@ CHASE_K = 0.006          # duty per inch beyond the stop distance   only after a
 RAMP = 0.8               # duty per second: no jerks
 MOVED_IN = 8.0           # caught -> chase again once the feet are this much farther away
 CAUGHT_PAUSE_S = 3.0     # head start after "got you"
-GO_MAX_M, GO_MAX_S = 3.0, 15     # one chase longer than this: give up, wait ("too fast")
+GO_MAX_M, GO_MAX_S = 3.0, 15     # one chase longer than this: give up, wait ("too fast").
+# Counts FORWARD driving only (Dec 12 2026: turning and searching counted too - spin wheel
+# travel and look pauses - and it said "you are too fast for me!" 5 times in 4 minutes).
 GAME_MAX_M = 60.0
 FRESH_S = 0.5            # only a picture this new moves the robot
 DEG_PER_M = 320.0        # spin: degrees of robot turn per metre of wheel travel (first
@@ -71,6 +73,7 @@ DEG_PER_M = 320.0        # spin: degrees of robot turn per metre of wheel travel
 PULSE_FRAC = 0.8         # turn this fraction of the bearing per pulse (no overshoot)
 SETTLE_S = 0.15          # after a pulse: only pictures taken this long after the stop
 LOOK_S = 0.8             # no legs this long after a pulse: not in view
+SEARCH_LOOK_S = 1.5      # ... after a SEARCH pulse (legs at the edge score low at first)
 EDGE_DEG = 22.0          # lost at more than this off centre = left the view at the side
 SEARCH_DEG = 35.0        # search pulse size ...
 SEARCH_MAX = 10          # ... at most this many (~a full turn)
@@ -242,7 +245,8 @@ def chase():
     side they left by. Only FRESH pictures (FRESH_S) move the robot."""
     threading.Thread(target=reader, daemon=True).start()
     st = {"state": "wait", "paused_until": 0.0, "go": None, "blind_to": 0.0,
-          "pulse": None, "look_after": 0.0, "search_n": 0, "searched": True}
+          "pulse": None, "look_after": 0.0, "search_n": 0, "searched": True,
+          "drive_s": 0.0}
     cur, last_log, last_t = 0.0, 0.0, time.time()
     rate = {"deg_per_m": DEG_PER_M}
     last_b = {"b": 0.0, "prev": 0.0, "t": 0.0}    # last FRESH bearings: which way they went
@@ -294,6 +298,7 @@ def chase():
 
     def go_now(why):
         st["go"] = (time.time(), total["m"], fwd())
+        st["drive_s"] = 0.0
         print(f"  GO ({why}): bearing {target['bearing']:+.1f}  "
               f"feet {target['feet']:.0f} in", flush=True)
 
@@ -316,6 +321,7 @@ def chase():
         if abs(ahead) > EDGE_DEG:
             last_b["b"] = ahead
             st["go"] = (time.time(), total["m"], fwd())      # search gets its own time
+            st["drive_s"] = 0.0
             st["search_n"] = 1
             print(f"  lost them at {last_b['b']:+.0f} deg - searching that way", flush=True)
             start_pulse(SEARCH_DEG * (1 if last_b["b"] > 0 else -1), "search")
@@ -338,8 +344,10 @@ def chase():
             last_b.update(prev=last_b["b"], b=b, t=target["seen"])
             st["searched"] = False
         state = st["state"]
-        if state in ("track", "turn", "look", "blind") and st["go"] and (
-                now - st["go"][0] > GO_MAX_S or total["m"] - st["go"][1] > GO_MAX_M):
+        if state in ("track", "blind"):
+            st["drive_s"] += dt
+        if state in ("track", "blind") and st["go"] and (
+                st["drive_s"] > GO_MAX_S or fwd() - st["go"][2] > GO_MAX_M):
             caught("tired")
             continue
 
@@ -367,8 +375,14 @@ def chase():
                 st["no_turn"] = 0
                 caught("stuck")
                 continue
-            if done >= goal:
+            # Dec 12 2026: "there you are!" (legs seen mid-turn) and it searched 7 more
+            # pulses - a search pulse now STOPS as soon as legs show up, then looks
+            seen_now = st["search_n"] and b is not None and target["seen"] > st["turn_t"]
+            if done >= goal or seen_now:
                 all_off()
+                if seen_now:
+                    print(f"  search: legs seen at {b:+.0f} deg - stopping to look",
+                          flush=True)
                 st.update(state="look", look_after=now + SETTLE_S,
                           pulse=(s, goal, base, deg, done))
             else:
@@ -400,7 +414,8 @@ def chase():
                     st["search_n"] = 0
                     go_now("found")
                 decide(b, feet)
-            elif now - st["look_after"] > LOOK_S:      # nothing in view after the pulse
+            elif now - st["look_after"] > (SEARCH_LOOK_S if st["search_n"] else LOOK_S):
+                # nothing in view after the pulse
                 if st["search_n"] >= SEARCH_MAX:
                     print("  search gave up - waiting", flush=True)
                     st.update(state="wait", search_n=0, searched=True)
