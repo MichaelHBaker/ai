@@ -349,7 +349,9 @@ def main():
                 if not ok:
                     rec.Reset()
                     continue
-            if SHUTDOWN in text:
+            again = (time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S
+                     and words in (["down"], ["shut"]))   # Dec 11 2026: the second
+            if SHUTDOWN in text or again:                 # "shut down" came out as 'down'
                 print(f"heard: {text}", flush=True)
                 mover.stop()
                 # end the game / question NOW and ask nothing for a while: Dec 11 2026 the
