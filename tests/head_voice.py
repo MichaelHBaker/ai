@@ -130,7 +130,7 @@ def move_reply(kind, result, name):
 STALE_S = 1.5        # a detection result older than this counts as "not looking"
 CAPTURES = os.path.expanduser("~/captures")
 SHUTDOWN = "shut down"
-SHUTDOWN_WINDOW_S = 10
+SHUTDOWN_WINDOW_S = 20   # Dec 12 2026: 10 s was too short - the 2nd came 11 s later
 
 
 def answer(greet=None):
@@ -347,8 +347,8 @@ def main():
                     greet_say("powering off. when the light turns red, switch me off")   # Pi 5 LED
                     power_off = True
                     break
-                shutdown_asked = time.time()
                 greet_say("say it again to power off")
+                shutdown_asked = time.time()             # window starts after it has spoken
                 rec.Reset()
                 continue
             if g == "catch" and "playing" in words:          # "stop/done playing"
