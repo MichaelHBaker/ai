@@ -1,3 +1,6 @@
+> **HISTORICAL (2024 - Dec 2025).** Not maintained. For the current state read
+> `OPEN_ITEMS.md`, `CLAUDE.md` and `hardware/ROBOT1_LESSONS.md`.
+
 # Autonomous Robot Project - Session Notes
 
 ## Session History

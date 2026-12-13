@@ -48,3 +48,8 @@ hardware/phase_1/repos/
 #art stuff
 art/
 tests/floor_cal.npy
+
+# Claude Code local settings (per machine)
+.claude/settings.local.json
+# Excel lock files
+~$*

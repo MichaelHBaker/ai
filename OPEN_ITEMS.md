@@ -280,17 +280,11 @@ Memory note and CLAUDE.md updated: Claude fetches, and commits + pushes robot co
 
 ## 4. Housekeeping (owner action, low priority)
 
-- Add `~$*` to `.gitignore` so Excel lock files (`~$Sensor_Wiring_Reference.xlsx`) are never
-  committed by `git add .`.
 - The original dead Pi 5: keep for a possible warranty claim.
 - The discarded GeeekPi breakout (open IO13 trace): mark it or bin it so it never gets
   refitted.
 
-## 5. Design lessons for the next robot (notes, not tasks)
+## 5. Design lessons for the next robot
 
-- Electronics on removable plates; secure decks before wiring; service loops.
-- Keyed 40-pin IDC ribbon to the Pi instead of a breakout that can be fitted backwards.
-- Pluggable screw terminal blocks at every deck crossing (no DuPont).
-- SD slot, power button, status LED and USB-C reachable with the robot assembled.
-- Label both ends of every wire.
-- Beep-test every breakout/adapter pin-to-pin before wiring it.
+Moved Dec 13 2026 into `hardware/ROBOT1_LESSONS.md` (design summary, keep / change lists,
+printing facts, numbers). Add new lessons there.

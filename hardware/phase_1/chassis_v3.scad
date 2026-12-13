@@ -1,195 +1,14 @@
 // ============================================================================
-// TODO — OPEN WORK ITEMS (v3 redesign in progress, July 2026)
+// STATUS — v3 IS BUILT AND FINAL (Dec 2026)
 // ============================================================================
-// Work roughly in order — later items depend on decisions made in earlier ones
-// (top deck layout depends on Pi 5 placement, which depends on camera cable
-// length; nothing downstream should be finalized before item 1 is validated).
+// Every part below is printed, assembled, wired and in use (decks screwed down Dec 3
+// 2026; no reprint planned). Treat this file as the record of robot 1, not a design in
+// progress. Lessons and a summary for robot 2: hardware/ROBOT1_LESSONS.md. Current open
+// items: OPEN_ITEMS.md. Not connected on the robot yet: the four HC-SR04 sonars.
 //
-// [x] 1a. DIAGNOSIS RESOLVED (Jul 2026, on real hardware).
-//        Pi1 (old board): CONFIRMED FAULTY. Cardless, powered buck→GPIO
-//          2/4/6, a USB stick showed ZERO response — a hardware fault on
-//          Pi1 itself (probably related to whatever also broke its camera
-//          connector), NOT the generic Pi5 GPIO-power behavior being
-//          investigated below. Settled — Pi1 is retired as a test board and
-//          as the robot's compute board (already being replaced by Pi2
-//          regardless, per item 16a).
-//        Pi2 (2GB, mistaken purchase — see item 16a): cardless, same power method, the stick blinked
-//          fine. With an OS booted and the SPEAKER plugged in (but never
-//          switched on), `lsusb` showed nothing and the charge LED stayed
-//          dark — looked like a current/enumeration limit. Tried the free
-//          software fix (`usb_max_current_enable=1` + EEPROM
-//          `PSU_MAX_CURRENT=5000`, full power cycle) — speaker still didn't
-//          show up. But swapping in the USB stick in that same state
-//          enumerated cleanly, which broke the "ports are broken" theory.
-//        ROOT CAUSE: the speaker's power button had never been pressed —
-//          every prior observation was its passive charging behavior, not a
-//          failed USB enumeration attempt. Once switched to "PC mode" via
-//          its button, it enumerated immediately (`lsusb`: "ID 8087:1024
-//          Intel Corp. USB2.0 Device"). This was never a Pi 5 power-scheme
-//          problem — plain buck→GPIO 2/4/6 power is sufficient for Pi2's
-//          USB-A ports with the devices tested so far (stick + speaker,
-//          individually).
-//        CONFIRMED with a real combined-load test: mic + speaker plugged in
-//          SIMULTANEOUSLY (via extension cables to fit both), both showed in
-//          `lsusb` (card 2 "USB PnP Sound Device" mic, card 3 "USB2.0
-//          Device" speaker). Recorded 5s with `arecord -D plughw:2,0 ...`,
-//          played back with `aplay -D plughw:3,0 test.wav` — clean full
-//          loop, played back loud and clear. Plain buck→GPIO 2/4/6 power
-//          handles mic+speaker together with no issue.
-//
-//        UPDATE (Jul 21, 2026): Pi2's CSI camera connector was damaged from
-//          repeated cable swaps while bench-testing different CSI cable
-//          lengths (300mm vs 500mm) ahead of the item 4 top-deck redesign —
-//          NOT random fragility; these connectors just don't tolerate many
-//          insert/remove cycles well (plausibly also what happened to Pi1's
-//          camera port, see above, though that was never confirmed as the
-//          root cause the way this one is). Testing moved to "Pi3", yet
-//          another 2GB board purchased by mistake (see item 16a) — silver
-//          lining of the repeated mis-orders is that this destructive-testing
-//          phase isn't burning through the actual 8GB board bought for final
-//          assembly. Implication for item 4: settle on ONE cable length from
-//          this testing and stop swapping once decided, rather than
-//          continuing to cycle the connector on whichever board is active.
-//          MDD10A + encoder connections have NOT been wired into the dev
-//          board (Pi2 or Pi3) — deliberately deferred since the real 8GB
-//          Pi 5 + AI HAT+2 are expected to arrive soon and full motor wiring
-//          will happen on that board instead.
-//
-// [ ] 1b. USB-C POWER INJECTOR — DEFERRED, not proven necessary. Do NOT
-//        build this speculatively; item 1a's original justification for it
-//        (ports broadly non-functional) turned out to be a false alarm.
-//        Only revisit if a real higher cumulative-load test (e.g. mic +
-//        speaker + cameras + AI HAT all active at once, once the HAT is
-//        installed) actually shows a current/brownout problem plain GPIO
-//        power can't handle. If that happens, this is the assembly plan:
-//        - Adafruit #4090 breakout (item 13a). Solder one leg of each of the
-//          2× 5.1kΩ resistors (item 13b) into the CC1 pad and the CC2 pad.
-//        - The OTHER leg of both resistors joins a 4-way splice: a 22AWG GND
-//          pigtail soldered into the board's GND pad, plus the buck's GND
-//          lead. Pre-tin all four leads, twist, solder, slide on heat shrink
-//          BEFORE soldering (easy to forget), shrink it down, then anchor the
-//          splice near the board (hot glue or a zip-tie) so cable weight/
-//          vibration can't pull on the thin resistor legs at the CC1/CC2 pads.
-//        - Buck's +5V lead → VBUS pad. Leave D+, D-, SBU1, SBU2 unconnected
-//          (power-only; no USB data over this port).
-//        - Bridge the 4090's onboard female receptacle to the Pi 5's USB-C
-//          port with the 6" USB-C-to-USB-C cable (ordered). Anchor both cable
-//          ends (zip-tie/hot-glue right at the jacket-to-plug transition) so
-//          vibration strain lands on the anchor, not the solder joints.
-//        BEFORE connecting to Pi2: verify with a multimeter — no VBUS–GND
-//        short, and ~5.1kΩ reading from each of CC1 and CC2 to GND.
-//        Then power up on Pi2 (the software-only fix is already ruled out —
-//        see 1a) and confirm `lsusb` shows the speaker and the USB-A ports
-//        activate at full current instead of staying limited.
-//        Still open: buck sizing (see item 13 note) — the combined 5V-rail
-//        worst-case load is already at/over the D24V50F5's 5A rating now that
-//        the AI HAT is in the picture; revisit once this test confirms the
-//        wiring scheme itself works.
-//
-// [ ] 2. POWER SUFFICIENCY TEST — incrementally add every device to Pi2 and
-//        confirm operability BEFORE buying/installing the AI HAT+2 (item 3).
-//        Isolates any power problems to the current known configuration
-//        instead of conflating them with the HAT's much larger draw once
-//        it's added. Build up from what's already confirmed (see item 1a):
-//        - [x] USB devices — mic + speaker simultaneously, confirmed working
-//          (item 1a: clean record/playback loop, both enumerated together).
-//        - [x] Motors + encoders + cooler — CONFIRMED (Jul 2026) via a
-//          combined Python test (gpiozero): CPU load forced whenever SoC
-//          temp < 65C (cooler audibly kicks on, confirms fan works without
-//          the adhesive thermal pad), each of the 4 wheels spun exactly one
-//          encoder-counted revolution (3200 counts = 64 CPR x 50:1 gearbox,
-//          confirms PWM/DIR signal integrity AND encoder wiring together),
-//          ⚠ CORRECTED Dec 2026: the test counted only A rising edges = 800 per
-//          wheel turn, so "3200" was really 4 turns, and reaching it only proved
-//          pulses arrived (the loop stops at 3200). power_test.py was split (Dec
-//          2026) into tests/encoder_rev_test.py (800/turn), cooler_test.py and
-//          audio_test.py. Re-run under power Dec 1 2026: all 4 wheels 800-810.
-//          and the mic/speaker record-playback loop re-verified clean with
-//          all of the above running simultaneously. No Pi brownout/reset,
-//          no audio glitches. Wire colors used: DIR=orange, PWM=red,
-//          GND=black (motors); native colors + ganged blue/green (encoders)
-//          — see PIN ASSIGNMENTS section.
-//        - [x] + Cameras — 2× Camera Module 3 Wide. CONFIRMED (Jul 21, 2026).
-//          Stock CSI cable used for this bench test (fine — Pi2 isn't in its
-//          final mounted position yet; the 300mm/500mm cable need from item 4
-//          is specifically for the final chassis position, not this test).
-//          `rpicam-hello --list-cameras` detected both imx708_wide sensors;
-//          `rpicam-still` captured a real frame from each. Then a combined
-//          wake-word test (tests/av_test.py: offline Vosk keyword spotting on
-//          the mic → simultaneous 5s dual-camera + mic capture → espeak-ng
-//          "done" announcement through the speaker) ran clean ON BATTERY
-//          POWER (buck → GPIO 2/4/6, not USB-C bench power) — no Pi
-//          brownout/reset, no dropped camera frames, no audio dropout.
-//          Confirms the buck rail holds up with cameras+mic+speaker together
-//          on battery, not just on bench USB power. NOTE: motors were not
-//          running during this test — MDD10A + encoder connections are not
-//          wired into the dev board at all right now (see item 1a update,
-//          Jul 21 2026: deliberately deferred, real 8GB Pi 5 + AI HAT+2
-//          expected soon). mic/speaker+motors together was already confirmed
-//          above on a different session; cameras+motors running
-//          simultaneously remains untested and won't be until motors are
-//          wired to whichever board is doing camera testing.
-//        - [ ] + Ultrasonic sensors — HC-SR04 × 4 through the LC757 level
-//          shifters. Confirm clean readings with everything else running,
-//          especially watching for voltage-droop-induced misreads while
-//          motors are active at the same time.
-//        Only once ALL of the above are confirmed stable together: move to
-//        item 3 (buy/assemble the AI HAT+2) — adding the biggest single
-//        power draw in the system on top of an already-validated baseline,
-//        instead of on top of unknowns.
-//
-// [x] 3. PI 5 + AI HAT STACK — done Jul 2026. Pi 5 (8GB) + Active Cooler + tall
-//        stacking header + AI HAT+ 2 (Hailo-10H) assembled and confirmed
-//        operational (cameras, mic, speaker, I2C pins, cooler, PCIe link to
-//        the Hailo chip all verified working). TOTAL_HEIGHT is not a real
-//        constraint — clear space above the stack, no ceiling to clash with.
-//        Long (300/500mm) CSI camera cables installed on the stack.
-//        Aug 2026: GeeekPi GPIO screw-terminal breakout (BOM 16c) added on top of the
-//        tall stacking header — clears the HAT heatsink with no modification, confirmed
-//        on hardware. Nothing above it to clash with either: the camera bar is at Y=0
-//        ±12.5, Z=205, and the Pi clip is at Y=−73, so the bar is ~60mm forward of the
-//        stack's front edge and there is open air directly above the adapter's screws.
-//        It is now the only GPIO access — see PIN ASSIGNMENTS pins 2/4/6/34.
-//
-// [ ] 4. TOP DECK REDESIGN (both halves) — REOPENED Aug 2026. Was closed Jul 2026 with all
-//        top-deck clips (Pi 5, buck/REG, both LC757, all 4 TB terminals) rebuilt as printed
-//        shelf/wall clips and confirmed via the print_clip_fit_test plate. Pi 5, buck and
-//        both LC757 clips are still good and unchanged — CONFIRMED by the user Aug 2026.
-//        What reopened it: the four TB terminal clips were carrying an ultrasonic power/
-//        logic bus that the current wiring scheme does not have. Retired and replaced by
-//        2× 1-in-4 GKEEMARS clips (flanking the buck, SPL14_*) + 1× TB_VBAT GAGIRA 2P clip
-//        (between the Pi and the buck, TBV_*). TB_VBAT is REINSTATED — the Jul 2026 note saying its clip
-//        was deleted and the buck input uses a plug connector is superseded; the Dupont-prong
-//        -plus-heat-shrink termination confirmed 2026-08-01 removed the reason for deleting
-//        it. First coupon printed Aug 12 2026 on print_junction_clip_test: TB_VBAT's gap is
-//        ✓✓ CONFIRMED GOOD at 12.0; the 1-in-4's was slack and is now 23.75 (was 23.95).
-//        Aug 12 2026, both gaps then confirmed fitting.
-//        ⚠ REOPENED AGAIN THE SAME DAY — THE PI 5 CLIP. The Jul 2026 fit that passed was
-//          tested WITHOUT the AI HAT retaining pins and WITHOUT the M.2 SSD fitted, and both
-//          foul the clip. Two changes, both local to this clip:
-//            • PI5_END_CUTOUT_H 6.0 → 18.0 — the SSD overhangs the board's +X end, so the
-//              END wall's notch opens 12mm. Both long walls stay put, the board keeps its Y
-//              grip, and nothing else on the deck moves.
-//            • PI5_CLIP_SH 1.5 → 4.0, with PI5_CLIP_H 6.0 → 8.5 tracking it — the AI HAT
-//              retaining pins protrude below the board and need 4mm of standoff.
-//          Reprint print_clip_fit_test and re-test the Pi WITH the HAT and SSD fitted this
-//          time, THEN reprint the deck halves.
-//          (A first attempt widened PI5_CLIP_GAP_Y 56→68 instead. Wrong axis — it moved
-//          both long walls 6mm out, put the fore wall through a battery bolt counterbore,
-//          cost TB_VBAT 3mm and gave up the board's Y retention. Reverted; see the note at
-//          PI5_CLIP_GAP_Y so it is not repeated.)
-//        ⚠ THE Aug 13 2026 PRINT OF THIS PART SHED ALL FOUR CLIPS — see the CLIP ROOT
-//          ADHESION FAILURE section below before slicing. It was a preset problem, not a
-//          geometry problem, and the working preset pair is named there.
-//        ⚠ The TB_VBAT clip was placed aft of the buck first and fouled the rear ultrasonic
-//          bracket — caught in the GUI, not by arithmetic, because that bracket is a bolt-on
-//          part absent from the deck geometry. Moved between the Pi and the buck. Read the
-//          keep-out note at TBV_CX before adding anything else aft of Y=−155.
-//
-// [x] 5. CAMERA BAR REDESIGN — done Jul 2026: mic/speaker clips replaced with
-//        _cam_bar_usb_clip(), a barrel-profile ring gripping the female USB shell each
-//        cable terminates in (16.98 x 19 x 9mm), bar locally widened at each mount so the
-//        ring is fully supported.
+// The July-Aug 2026 TODO list that used to open this file is closed and was removed Dec 13
+// 2026. Comments below still say "TODO item 1a", "item 1b", "item 4" etc.; to read those
+// items: git show 7487eb8:hardware/phase_1/chassis_v3.scad | head -192
 // ============================================================================
 
 // ============================================================================
@@ -446,24 +265,23 @@
 //                       250×220 bed — fits, but only ~17mm of margin on Y. Re-check this
 //                       if BAR_LENGTH grows (it tracks CAM_BAR_HOLE_D).
 //
-// WHERE THINGS LIVE (ask the user for these if you need them)
-//   Print settings:  PrusaSlicer profiles on the user's machine — filament, perimeters,
-//                    infill, seam type, fan limits are NOT stored in this file.
-//   Robot code:      Git repository — Python motor control, encoder reading, ultrasonic
-//                    ranging. Ask for the repo path or relevant files when working on software.
-//   Build status:    Documented by the user through photos at each assembly milestone.
-//                    Ask to see photos before making assumptions about physical state.
+// WHERE THINGS LIVE
+//   Print settings:  hardware/phase_1/PrusaSlicer_config_bundle.ini (named presets — see
+//                    CLIP ROOT ADHESION FAILURE above for which pair to use on decks).
+//   Robot code:      tests/ and service/ in this repo (see readme.md).
+//   Build status:    below, and OPEN_ITEMS.md. Ask for photos before assuming physical state.
 //
 // BUILD STATUS
-//   Lower deck: BUILT AND PARTLY WIRED.
+//   Lower deck: BUILT AND WIRED.
 //     ✓ Both Cytron MDD10A boards mounted (friction-fit pins in side box interior walls)
 //     ✓ Battery installed in battery box
 //     ✓ 25A ATC fuse installed
 //     ✓ On/off rocker switch installed
 //     ✓ BFRC XT60 parallel board installed (friction-fit clip)
 //     ✓ Motor control verified in Python (forward/reverse on 2 motors, battery power)
-//   Upper deck: DESIGNED, NOT YET PRINTED.
-//     Top deck halves with all clips and standoffs — ready to print.
+//   Upper deck: BUILT, WIRED AND SCREWED DOWN (Dec 3 2026) — Pi 5 8GB + AI HAT+ 2 +
+//     GeeekPi breakout, buck, level shifters. Camera bar with both cameras, USB mic and
+//     speaker fitted. Encoders all verified (800 counts/turn). Sonars not yet connected.
 //
 // MDD10A MOTOR DRIVER MOUNTING
 //   2× Cytron MDD10A boards on lower deck, one per side (MDD10A_R right, MDD10A_L left).
@@ -560,7 +378,10 @@
 //             or from refitting an alarm.
 //  16     1  Power switch            20A rated rocker switch, illuminated — LAMP NOT
 //                                    WIRED (deliberate). See POWER ARCHITECTURE.
-//  16a    1  Compute board           Raspberry Pi 5 (8GB) — STILL TO BUY. Replaces
+//  16a    1  Compute board           Raspberry Pi 5 (8GB) — FITTED. The first robot Pi
+//                                    died Oct 2026 (suspected: breakout fitted rotated);
+//                                    a new 8GB board was brought up Dec 1 2026 (see
+//                                    OPEN_ITEMS.md item 2). History of this entry: replaces
 //                                    Pi1 (camera connector damaged, confirmed dead
 //                                    USB-A ports — see TODO item 1a) as the robot's
 //                                    actual compute board.
