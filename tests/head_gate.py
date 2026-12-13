@@ -49,6 +49,14 @@ import sys
 import threading
 import time
 
+
+def clock():
+    """Seconds for timers. Not time.time(): Dec 12 2026 the clock jumped 25 s when Wi-Fi
+    synced it mid-chase and the chase stopped as 'stale'. Monotonic never jumps and is the
+    same in every process (drive.py compares head_gate's picture times); + 1e9 keeps
+    0.0 meaning 'long ago'."""
+    return time.monotonic() + 1e9
+
 import cv2
 import numpy as np
 from libcamera import Transform, controls
@@ -90,7 +98,7 @@ STATIC_TOL = 0.15               # "not moved": centre within max(10 px, this x f
 # Latest result, updated every frame pair by the detection thread.
 #   head: inches to the nearest qualifying face, or None
 #   reason: why not, when head is None ("faces L1 R0: ...")
-#   t: time.time() of that result
+#   t: clock() of that result
 #   name: enrolled name of that face, or None (unknown, or too small to tell)
 #   face_w: its width in px in the right camera
 state = {"head": None, "reason": "starting", "t": 0.0, "name": None, "face_w": 0}
@@ -368,7 +376,7 @@ def person_loop(hailo, cam, stop, model_wh):
     hist = []                                     # (t, area) of the biggest person box
     while not stop.is_set():
         img = cam.capture_array("main")
-        now = time.time()
+        now = clock()
         found = persons(hailo, img, model_wh)
         box, score = None, 0.0
         if found:
@@ -413,7 +421,7 @@ def loop(cams, d0, stop, quiet):
         for i in (0, 1):
             imgs[i] = grab(cams[i])
             found, rows[i] = faces(det, imgs[i])
-            dets[i], still[i] = filters[i].split(found, time.time())
+            dets[i], still[i] = filters[i].split(found, clock())
         best, reason = check(dets, d0, len(still[0]) + len(still[1]))
         name, face_w = None, 0
         if best:
@@ -424,24 +432,24 @@ def loop(cams, d0, stop, quiet):
             if rec and face_w >= REC_MIN_W and (gallery or enroll["name"]):
                 feat = rec.feature(rec.alignCrop(imgs[REC_CAM], rows[REC_CAM][rb]))
                 if enroll["name"]:
-                    _enroll_step(feat, face_w, time.time())
+                    _enroll_step(feat, face_w, clock())
                 elif gallery:
                     name, score = identify(feat, gallery, rec)
                     reason += f", best match {score:.2f}"
             for side, idx in ((1, li), (0, ri)):
                 _, s, box = dets[side][idx]
                 dets[side][idx] = (f"HEAD {name + ' ' if name else ''}{z_in:.0f}in", s, box)
-        state.update(head=best[0] if best else None, reason=reason, t=time.time(),
+        state.update(head=best[0] if best else None, reason=reason, t=clock(),
                      name=name, face_w=face_w)
         drawn = {i: dets[i] + [("still", s, b) for _, s, b in still[i]] for i in (0, 1)}
-        if people["box"] and time.time() - people["t"] < 1.0:
+        if people["box"] and clock() - people["t"] < 1.0:
             tag = (people["who"] or "") if people["who"] else (
                    "approaching" if people["approach"]
                    else "standing" if people["standing_close"] else "")
             drawn[0] = drawn[0] + [(f"person {tag}", 0, people["box"])]
         cam_detect.detections.update(drawn)           # drawn on the stream
-        if not quiet and time.time() - last >= PERIOD:
-            last = time.time()
+        if not quiet and clock() - last >= PERIOD:
+            last = clock()
             print(f"HEAD {best[0]:.1f}  ({reason})" if best else f"NOHEAD  {reason}",
                   flush=True)
 

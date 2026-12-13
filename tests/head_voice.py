@@ -39,6 +39,14 @@ import sys
 import threading
 import time
 
+
+def clock():
+    """Seconds for timers. Not time.time(): Dec 12 2026 the clock jumped 25 s when Wi-Fi
+    synced it mid-chase and the chase stopped as 'stale'. Monotonic never jumps and is the
+    same in every process (drive.py compares head_gate's picture times); + 1e9 keeps
+    0.0 meaning 'long ago'."""
+    return time.monotonic() + 1e9
+
 import cv2
 import numpy as np
 from vosk import KaldiRecognizer, Model, SetLogLevel, SpkModel
@@ -135,7 +143,7 @@ SHUTDOWN_WINDOW_S = 20   # Dec 12 2026: 10 s was too short - the 2nd came 11 s l
 
 def answer(greet=None):
     s = head_gate.state
-    if time.time() - s["t"] > STALE_S:
+    if clock() - s["t"] > STALE_S:
         return "sorry, my cameras are not running"
     if s["head"] is not None:
         z = s["head"]
@@ -228,7 +236,7 @@ def main():
 
     def greet_say(text, **kw):
         vb.say(text, **kw)
-        spoke["until"] = time.time() + 0.3       # + speaker tail
+        spoke["until"] = clock() + 0.3       # + speaker tail
 
     spk_model = SpkModel(SPK_MODEL_DIR) if os.path.isdir(SPK_MODEL_DIR) else None
     print(f"voice prints: {'ON' if spk_model else 'OFF (no ' + SPK_MODEL_DIR + ')'}",
@@ -252,7 +260,7 @@ def main():
     def mic_reader():
         while True:
             d = mic.stdout.read(vb.CHUNK)
-            mic_q.put((time.time(), d))
+            mic_q.put((clock(), d))
             if not d:
                 return
 
@@ -304,12 +312,12 @@ def main():
                 recs[g].Reset()
             rec = recs[g]
             level = max(level, int(np.abs(np.frombuffer(data, dtype=np.int16)).max()))
-            if time.time() - diag_t >= 5 and g == "yesno":
+            if clock() - diag_t >= 5 and g == "yesno":
                 # Dec 11 2026: "yes" twice, nothing at all recognised: is the loop behind
                 # the mic (lag), and does the mic hear anything (peak of 32767)?
-                print(f"  [mic] yesno: lag {time.time() - t_chunk:.2f} s, queue "
+                print(f"  [mic] yesno: lag {clock() - t_chunk:.2f} s, queue "
                       f"{mic_q.qsize()}, peak {level}", flush=True)
-                diag_t, level = time.time(), 0
+                diag_t, level = clock(), 0
             if not rec.AcceptWaveform(data):
                 if g == "yesno":       # a yes/no needs no end-of-phrase pause: take the
                     part = json.loads(rec.PartialResult()).get("partial", "")   # partial
@@ -333,7 +341,7 @@ def main():
                 if not ok:
                     rec.Reset()
                     continue
-            again = (time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S
+            again = (clock() - shutdown_asked <= SHUTDOWN_WINDOW_S
                      and words in (["down"], ["shut"]))   # Dec 11 2026: the second
             if SHUTDOWN in text or again:                 # "shut down" came out as 'down'
                 print(f"heard: {text}", flush=True)
@@ -343,12 +351,12 @@ def main():
                 # "want to play?" for legs in view) and the second "shut down" was lost
                 if greeter.KIDS:
                     greet.game_over(None)
-                if time.time() - shutdown_asked <= SHUTDOWN_WINDOW_S:
+                if clock() - shutdown_asked <= SHUTDOWN_WINDOW_S:
                     greet_say("powering off. when the light turns red, switch me off")   # Pi 5 LED
                     power_off = True
                     break
                 greet_say("say it again to power off")
-                shutdown_asked = time.time()             # window starts after it has spoken
+                shutdown_asked = clock()             # window starts after it has spoken
                 rec.Reset()
                 continue
             if g == "catch" and "playing" in words:          # "stop/done playing"

@@ -4,7 +4,7 @@
 DRIVES ALL FOUR MOTORS. Started by head_voice.py as a CHILD process (never by hand while
 the robot-voice service runs): the parent owns the cameras, so it feeds the target on
 stdin, ~10 lines/s:
-    P <bearing_deg> <feet_in> [t] player's legs (t: time.time() the picture was taken): bearing (+ = robot right) and lens-to-feet
+    P <bearing_deg> <feet_in> [t] player's legs (t: clock() the picture was taken): bearing (+ = robot right) and lens-to-feet
                                   distance in inches from the feet row (head_gate.feet_in)
     N                             no player in view
 The parent sends SIGINT for "stop" and pulls PWM pins 12/13/18/19 down after this exits
@@ -26,6 +26,14 @@ import signal
 import sys
 import threading
 import time
+
+
+def clock():
+    """Seconds for timers. Not time.time(): Dec 12 2026 the clock jumped 25 s when Wi-Fi
+    synced it mid-chase and the chase stopped as 'stale'. Monotonic never jumps and is the
+    same in every process (drive.py compares head_gate's picture times); + 1e9 keeps
+    0.0 meaning 'long ago'."""
+    return time.monotonic() + 1e9
 
 from gpiozero import DigitalInputDevice, DigitalOutputDevice, PWMOutputDevice
 
@@ -164,7 +172,7 @@ target = {"t": 0.0, "seen": 0.0, "bearing": None, "feet": None}
 def reader():
     for line in sys.stdin:
         parts = line.split()
-        now = time.time()
+        now = clock()
         target["t"] = now
         if parts and parts[0] == "P" and len(parts) in (3, 4):
             # 4th field: when the picture was taken (same clock) - the parent repeats the
@@ -181,10 +189,10 @@ def finish(why):
 
 def come():
     threading.Thread(target=reader, daemon=True).start()
-    t0, mode, last_log = time.time(), "start", 0.0
+    t0, mode, last_log = clock(), "start", 0.0
     blind_to = None                      # forward travel (m) at which to stop, once blind
     while True:
-        now = time.time()
+        now = clock()
         odometry()
         fwd = (travel["L"] + travel["R"]) / 2
         if blind_to is not None:
@@ -253,7 +261,7 @@ def chase():
     st = {"state": "wait", "paused_until": 0.0, "go": None, "blind_to": 0.0,
           "pulse": None, "look_after": 0.0, "search_n": 0, "searched": True,
           "drive_s": 0.0}
-    cur, last_log, last_t = 0.0, 0.0, time.time()
+    cur, last_log, last_t = 0.0, 0.0, clock()
     rate = {"deg_per_m": DEG_PER_M}
     last_b = {"b": 0.0, "prev": 0.0, "t": 0.0}    # last FRESH bearings: which way they went
 
@@ -278,8 +286,8 @@ def chase():
 
     def back_off():
         base = (travel["L"] + travel["R"]) / 2
-        t0 = time.time()
-        while (travel["L"] + travel["R"]) / 2 > base - BACK_M and time.time() - t0 < 1.5:
+        t0 = clock()
+        while (travel["L"] + travel["R"]) / 2 > base - BACK_M and clock() - t0 < 1.5:
             set_side("L", -CHASE_MIN)
             set_side("R", -CHASE_MIN)
             time.sleep(0.02)
@@ -289,7 +297,7 @@ def chase():
     def caught(kind):
         all_off()
         stall["since"] = None
-        st.update(state="wait", paused_until=time.time() + CAUGHT_PAUSE_S)
+        st.update(state="wait", paused_until=clock() + CAUGHT_PAUSE_S)
         moved = fwd() - st["go"][2] if st["go"] else 0.0
         if kind != "caught" or moved > 0.15:      # no "got you" for a turn on the spot
             print(f"EVENT {kind}", flush=True)
@@ -299,11 +307,11 @@ def chase():
         """Spin toward + (right) or - (left) by about deg, then look."""
         goal = max(0.02, PULSE_FRAC * abs(deg) / rate["deg_per_m"])
         st.update(state="turn", pulse=(1 if deg > 0 else -1, goal, dict(travel), deg),
-                  turn_t=time.time())
+                  turn_t=clock())
         print(f"  {why}: pulse {deg:+.0f} deg ({goal * 100:.0f} cm of wheel)", flush=True)
 
     def go_now(why):
-        st["go"] = (time.time(), total["m"], fwd())
+        st["go"] = (clock(), total["m"], fwd())
         st["drive_s"] = 0.0
         st.update(boost=0.0, boost_t=0.0, boost_feet=None)
         print(f"  GO ({why}): bearing {target['bearing']:+.1f}  "
@@ -327,7 +335,7 @@ def chase():
         ahead = last_b["b"] + (last_b["b"] - last_b["prev"])
         if abs(ahead) > EDGE_DEG:
             last_b["b"] = ahead
-            st["go"] = (time.time(), total["m"], fwd())      # search gets its own time
+            st["go"] = (clock(), total["m"], fwd())      # search gets its own time
             st["drive_s"] = 0.0
             st["search_n"] = 1
             print(f"  lost them at {last_b['b']:+.0f} deg - searching that way", flush=True)
@@ -337,7 +345,7 @@ def chase():
             print("  lost the legs - waiting", flush=True)
 
     while True:
-        now = time.time()
+        now = clock()
         dt, last_t = now - last_t, now
         odometry()
         if target["t"] and now - target["t"] > STALE_S:

@@ -63,6 +63,14 @@ import math
 import os
 import time
 
+
+def clock():
+    """Seconds for timers. Not time.time(): Dec 12 2026 the clock jumped 25 s when Wi-Fi
+    synced it mid-chase and the chase stopped as 'stale'. Monotonic never jumps and is the
+    same in every process (drive.py compares head_gate's picture times); + 1e9 keeps
+    0.0 meaning 'long ago'."""
+    return time.monotonic() + 1e9
+
 import head_gate
 import voice_bottle as vb
 
@@ -153,7 +161,7 @@ class Greeter:
 
     def say(self, text, **kw):
         self._say(text, **kw)
-        self.spoke = time.time()      # answer clocks start when the robot STOPS talking
+        self.spoke = clock()      # answer clocks start when the robot STOPS talking
 
     def _waited(self, now):
         return now - max(self.t, self.spoke)
@@ -211,7 +219,7 @@ class Greeter:
     def _start_play(self):
         print(f"[greet] PLAY with {self.player}", flush=True)
         self._set("play")
-        self.play_seen = time.time()
+        self.play_seen = clock()
         self.say("now we can play." if self.vsamples else "yay. let's play.")
         self.say("when you are finished, say, done playing.", wpm=PLAY_WPM, gap=PLAY_GAP)
 
@@ -232,14 +240,14 @@ class Greeter:
         self._start_play()
 
     def _set(self, mode):
-        self.mode, self.t = mode, time.time()
+        self.mode, self.t = mode, clock()
         head_gate.people["who"] = self.player if mode in ("play", "catch") else None
         self.lost_said = False
 
     def player_seen(self):
         """In play mode: (name, degrees right of straight ahead) of the player's body, or None."""
         p = head_gate.people
-        if self.mode not in ("play", "catch") or not p["box"] or time.time() - p["t"] >= STALE_S:
+        if self.mode not in ("play", "catch") or not p["box"] or clock() - p["t"] >= STALE_S:
             return None
         if self.mode == "catch" and p["score"] < head_gate.SURE_SCORE:
             return None                  # never chase a weak (couch) detection
@@ -254,7 +262,7 @@ class Greeter:
         self._set("idle")
 
     def tick(self):
-        now = time.time()
+        now = clock()
         s = head_gate.state
         fresh = now - s["t"] < STALE_S
         p = head_gate.people
@@ -380,7 +388,7 @@ class Greeter:
         print("[kids] CATCH", flush=True)
         self.player = KID
         self._set("catch")
-        self.play_seen = time.time()
+        self.play_seen = clock()
         self.lost_said = False
         self.want = "chase"
         self.say("yay! I am going to catch you!", wpm=PLAY_WPM, gap=PLAY_GAP)
@@ -399,8 +407,8 @@ class Greeter:
         if self.mode != "catch":
             return
         if kind in ("blocked", "stuck"):
-            if time.time() - getattr(self, "last_blocked", 0) > 15:
-                self.last_blocked = time.time()
+            if clock() - getattr(self, "last_blocked", 0) > 15:
+                self.last_blocked = clock()
                 self.say("oops! something is in my way")
             return
         self.say("got you! run away!" if kind == "caught" else "you are too fast for me!")
@@ -474,7 +482,7 @@ class Greeter:
                 path = head_gate.save_samples(self.candidate, head_gate.enroll["ready"])
                 print(f"[greet] saved {path}", flush=True)
                 head_gate.enroll["ready"] = None
-                self.greeted[self.candidate] = time.time()
+                self.greeted[self.candidate] = clock()
                 self.known, self.asked_play = self.candidate, False
                 self.say(f"nice to meet you {self.candidate}")
                 self.candidate, self.tries = None, 0
