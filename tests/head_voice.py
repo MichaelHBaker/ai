@@ -223,7 +223,7 @@ def main():
     # the stop words work in ANY mode; "come" only in play mode - it needs a player
     recs = {"cmd": KaldiRecognizer(model, vb.RATE, json.dumps(
                 [QUESTION, SHUTDOWN, *STOP_WORDS,
-                 *(PLAY if greeter.KIDS else ()), "[unk]"])),
+                 *((*PLAY, *END_PLAY) if greeter.KIDS else ()), "[unk]"])),
             "yesno": KaldiRecognizer(model, vb.RATE,      # + shut down: works in ANY mode
                                      json.dumps(greeter.YESNO_WORDS + [SHUTDOWN, "[unk]"])),
             "play": KaldiRecognizer(model, vb.RATE, json.dumps(
@@ -385,6 +385,13 @@ def main():
             if mover.busy() and any(w in words for w in STOP_WORDS):
                 print(f"heard: {text} -> STOP", flush=True)
                 mover.stop()
+                rec.Reset()
+                continue
+            if (g == "cmd" and greeter.KIDS and not mover.busy()
+                    and ("playing" in words or words[:1] == ["stop"])):
+                # Dec 12 2026: "stop play" after the game had already ended got no answer
+                print(f"heard: {text} -> not playing", flush=True)
+                greet_say("we are not playing. say, let's play, to play")
                 rec.Reset()
                 continue
             if g == "play" and COME in text:
