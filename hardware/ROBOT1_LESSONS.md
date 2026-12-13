@@ -17,6 +17,46 @@ to; this is the map and the verdicts.
 | Safety rules, operating sequence, Pi bring-up | `CLAUDE.md` |
 | Robot software | `tests/` (run via `tests/run.sh`), `service/` |
 
+## How we work (copy this setup for robot 2)
+
+Owner's working style
+- One step at a time: numbered steps, exact commands, then wait for the result.
+- Ask for meter readings or command output rather than assuming.
+- Short replies: lead with the answer; keep warnings and risks.
+- Never give wiring advice without checking the wiring spreadsheet and the SCAD pin table;
+  flag any pin change (both need updating).
+- At the end of a working session, offer an updated `OPEN_ITEMS.md`.
+
+Files that drive every session (create the same ones in robot 2's repo)
+- `CLAUDE.md` — read first: safety rules, wiring sources of truth, git rules, deploying.
+- `OPEN_ITEMS.md` — read in full at the start; every first answer ends with ONE open item
+  (items marked "blocks" first).
+
+Git (owner's standing OK, Dec 5 2026)
+- `git fetch origin main` first; work from the latest `main`.
+- Claude commits and pushes code and docs to `main` itself. Stage files BY NAME only —
+  never `git add -A` / `git add .`: the repo folder holds private documents.
+- Never commit biometric data (faces, voice prints), calibration files kept on the Pi
+  (`stereo_cal.json`), or local settings (`.claude/settings.local.json`).
+- No branches, PRs, amends, rebases or force-pushes unless the owner asks.
+
+Pi and deploying
+- Laptop `~/.ssh/config` has `Host robot` (key login), so Claude runs `ssh robot '...'`
+  itself to pull, restart, read logs (`journalctl -u robot-voice`) and grab camera frames.
+- The robot program runs as a systemd service (`service/robot-voice.service`,
+  `Restart=on-failure`, `KillSignal=SIGINT`), installed by `service/install.sh`, which
+  also adds sudoers rules for only `systemctl poweroff` and
+  `systemctl restart|start|stop robot-voice`.
+- Deploy: `ssh robot 'cd ~/ai && git pull && sudo -n systemctl restart robot-voice'`,
+  then check the service is active and the start-up lines in the log. BEFORE restarting,
+  check the robot is not mid-game (last `[move]` line in the last 2 min is missing or
+  says `chase finished`); if unsure, ask. Never restart by killing the process: a clean
+  exit does not restart (Restart=on-failure) and leaves the service stopped.
+- Every motor/GPIO test runs through `bash tests/run.sh tests/<test>.py` (PWM pins
+  pulled down before and after, even on Ctrl-C or ssh drop). New or disturbed wiring:
+  logic only first, meter checks, then motor power with the wheels off the bench.
+- Make the journal persistent on a new Pi (`sudo mkdir -p /var/log/journal`).
+
 ## What robot 1 is
 
 - **Drive:** 4× Pololu 37D 12 V 50:1 gearmotors with encoders, Studica 100 mm slim
