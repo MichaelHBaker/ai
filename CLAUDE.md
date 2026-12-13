@@ -18,6 +18,11 @@ MDD10As and a Pololu D24V50F5 buck (5V, 5A) that powers the Pi through the GPIO 
    Never commit face data or `tests/stereo_cal.json`. No branches, PRs, amends, rebases or
    force-pushes unless the owner asks.
 
+## Robot lessons archive
+`hardware/ROBOT1_LESSONS.md` is also archived in the user-level `robot-lessons` skill
+(`~/.claude/skills/robot-lessons/lessons/robot1_robbie.md`), which every new session can
+use ("review all prior lessons"). After changing ROBOT1_LESSONS.md, copy it there too.
+
 ## How the owner likes to work
 - One step at a time. Numbered steps, exact commands, then wait for the result.
 - Ask for meter readings or command output rather than assuming.
