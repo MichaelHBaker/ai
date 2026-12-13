@@ -83,20 +83,23 @@ Code names: mtr_l_f, mtr_r_f, mtr_l_b, mtr_r_b (b = back = rear).
 - Screw, pressure (lever/IDC) or solder connections only. No DuPont for new work.
 - Do not tin wire ends that go into screw clamps.
 
-## Operating sequence (Dec 11 2026)
+## Operating sequence (Dec 12 2026)
 1. Rocker ON, press the speaker's button (it cannot be woken from software).
 2. The `robot-voice` service starts `tests/head_voice.py` at boot; it says "hi! I am
-   Robbie. we can play if you say, let's play" ("ready" with greeter.KIDS off).
+   Robbie." then, slowly, "we can play, if you say, let's play!" ("ready" with greeter.KIDS
+   off). "let's play" starts the catch game; "stop playing" / "stop" ends it.
 3. "see me" -> "yes, 12 feet" / "yes, NAME, 4 feet" / "no ..."
-4. "shut down" twice -> Pi powers off; LED turns solid red; rocker OFF; battery to charger.
+4. "shut down", then again within 20 s of "say it again to power off" -> Pi powers off; LED turns solid red; rocker OFF; battery to charger.
 The service owns the cameras and mic: `sudo systemctl stop robot-voice` before any other
 test (it starts again at the next boot). Logs: `journalctl -u robot-voice -f`.
 Install/update: `bash service/install.sh` (also adds sudoers rules allowing only
 `systemctl poweroff` and `systemctl restart|start|stop robot-voice` without a password).
 Claude deploys over ssh itself: `ssh robot 'cd ~/ai && git pull && sudo -n systemctl restart
-robot-voice'` - but FIRST check the robot is not playing (`journalctl -u robot-voice --since
-"-2 min"` shows no `[move]` lines), else ask the owner. Dec 12 2026 a restart stopped a
-live chase at duty 0.40 (it stopped safely, but mid-game). Never restart it by killing the process: a clean exit does NOT restart
+robot-voice'` - but FIRST check the robot is not playing: the last `[move]` line of
+`journalctl -u robot-voice --since "-2 min"` must be missing or be `chase finished: ...`
+(just counting `[move]` lines also catches a game that has already ended - two false
+"playing" on Dec 12). If unsure, ask the owner. Dec 12 2026 a restart stopped a live chase
+at duty 0.40 (it stopped safely, but mid-game). Never restart it by killing the process: a clean exit does NOT restart
 (Restart=on-failure) and leaves the service stopped.
 
 ## Bring-up checks (fresh Pi)

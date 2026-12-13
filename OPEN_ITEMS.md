@@ -1,7 +1,7 @@
 # Open items — work in progress
 
 Read at the start of every session. Update as items close; delete closed items.
-Last updated: 2026-12-12.
+Last updated: 2026-12-13.
 
 ## 1. GPIO pull-downs are lost when a script exits (CLOSED Dec 2 — software fix, risk accepted)
 
@@ -146,7 +146,8 @@ Lessons:
 - 5 V rail baseline (`vcgencmd pmic_read_adc EXT5V_V`): battery via buck 4.82-4.84 V idle,
   4.73 V with both cameras + Hailo; USB-C 5.11-5.13 V. Battery boot left `throttled=0x50000`
   (under-voltage + throttling occurred once since boot, not ongoing; under load still
-  no "now" bits). Watch it; if `get_throttled` ever ends in 5, find the loss (meter at
+  no "now" bits). SEEN AGAIN on a battery boot Dec 12 (16:16, during a game) - so it
+  recurs, not a one-off. Watch it; if `get_throttled` ever ends in 5, find the loss (meter at
   buck VOUT vs pin 2-6 and pin 4-34).
 - USB-C desk power works (cameras + Hailo, 0x0) ONLY with the buck's 5 V leads pulled
   from both splitter blocks and taped: the buck output would otherwise be back-fed.
@@ -211,17 +212,22 @@ often faster than the 10H for LLMs anyway).
 Other options later: pose (`yolov8m_pose_h10`, follow-me), "what do you see?" spoken back
 with distances, sonars.
 
-## 2d. Kids' catch game (Dec 11-12 2026 — working, owner: "felt good")
+## 2d. Kids' catch game (Dec 11-13 2026 — working, owner: "felt good")
 
 How it runs now (`tests/head_voice.py` + `tests/greeter.py` + `tests/drive.py`, in the
 robot-voice service):
-- Start-up: "hi! I am Robbie." + "we can play if you say, let's play". It asks nothing
-  on its own any more (no "do you want to play?", no "play too?").
+- Start-up: "hi! I am Robbie." + "we can play, if you say," + "let's play!" - the last
+  two slowly, word by word (Dec 12: at normal speed "play" sounded like "pay"; owner:
+  "sounds clear"). It asks nothing on its own any more (no "do you want to play?").
 - "let's play" (or "play with me") -> "yay! I am going to catch you!" -> chases the
   nearest legs (Hailo person, score >= 0.5), stops ~1 ft from the toes ("got you! run
   away!"), waits 3 s and until the legs move away, goes again.
 - Ends on "stop playing" / "done playing" / "all done" / "stop" (any voice), or nobody
-  seen for 30 s ("bye bye. come back soon"). "shut down" twice works in every mode.
+  seen for 30 s ("bye bye. come back soon"). "stop play" with no game running ->
+  "we are not playing. say, let's play, to play" (it used to say nothing).
+- "shut down" works in every mode: the 2nd must come within 20 s after "say it again to
+  power off" has been spoken (Dec 12: was 10 s from the 1st, and a 2nd 11 s later was
+  taken as a new 1st - four times in a row).
 - Turning is pulse-and-look (learned deg/m ~175-380); legs lost at the edge -> search
   pulses that way, a search pulse stops as soon as legs show up.
 - Speed: full speed beyond 48 in, slowing in a straight line to 0.22 at 24 in, blind
@@ -239,7 +245,19 @@ Removed Dec 12 (owner), all in git history:
 - Everything "home": "go home now", "start here", the saved path `~/.robot_path.json` and
   the path replay. `come_home.py` is now `drive.py` (come + chase).
 
+Clock (Dec 12): the Pi boots with the wrong time; when Wi-Fi syncs it (NTP) the clock
+jumps. A jump of 25 s mid-chase looked like "no picture for 25 s" -> "where did you go?",
+"oops, I have to stop" after 3 cm. All timers in drive/head_voice/greeter/head_gate now
+use `clock()` = time.monotonic() + 1e9 (never jumps, shared across processes). Never use
+time.time() for timing in this code. Log timestamps (strftime) are still wall clock.
+
 Open:
+- **Untested since Dec 12 fixes:** a game started in the first minute after power-on
+  (clock fix), and "shut down" said twice ~10 s apart.
+- **Without Wi-Fi:** should work (Vosk, espeak, Hailo, motors all local; the service
+  needs only network.target), but never tried. Lost: ssh/deploys/log reading, the stream
+  at robot.local:8000, the clock sync (log times may be wrong). Try once away from the
+  router: greeting + one game.
 - **No obstacle sensing at all** now - it runs into things (it hit a mirror Dec 11) and
   only reacts after contact. Sonars (item 2, step 5) are the obvious next step.
 - **The Pi's journal is lost at every reboot** (no persistent journal), so a crash
