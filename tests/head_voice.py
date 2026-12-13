@@ -267,7 +267,9 @@ def main():
     threading.Thread(target=mic_reader, daemon=True).start()
     if greeter.KIDS:               # owner, Dec 12 2026: replaces "ready"
         greet_say(f"hi! I am {greeter.ROBOT_NAME}.")
-        greet_say("we can play if you say, let's play")
+        # Dec 12 2026: at normal speed "play" came out like "pay" - say it slowly, word by word
+        greet_say("we can play, if you say,", wpm=greeter.PLAY_WPM, gap=greeter.PLAY_GAP)
+        greet_say("let's play!", wpm=greeter.PLAY_WPM, gap=greeter.PLAY_GAP)
     else:
         greet_say("ready")
     active = None
