@@ -19,9 +19,10 @@ MDD10As and a Pololu D24V50F5 buck (5V, 5A) that powers the Pi through the GPIO 
    force-pushes unless the owner asks.
 
 ## Robot lessons archive
-`hardware/ROBOT1_LESSONS.md` is also archived in the user-level `robot-lessons` skill
-(`~/.claude/skills/robot-lessons/lessons/robot1_robbie.md`), which every new session can
-use ("review all prior lessons"). After changing ROBOT1_LESSONS.md, copy it there too.
+`hardware/ROBOT1_LESSONS.md` is also archived in `C:\dev\robot-lessons\lessons\robot1_robbie.md`
+(private repo MichaelHBaker/robot-lessons), which every new session reaches through the
+user-level `robot-lessons` skill ("review all prior lessons"). After changing
+ROBOT1_LESSONS.md, copy it there too, then commit and push that repo.
 
 ## How the owner likes to work
 - One step at a time. Numbered steps, exact commands, then wait for the result.
